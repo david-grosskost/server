@@ -1,6 +1,9 @@
 # Project tools (make git@gitleaks, make git@shellcheck)
 /.tools/
 
+# Settings of this server (from .env.example, make app@install)
+/.env
+
 # Generated secrets (make backup@init): never committed
 /secrets/
 

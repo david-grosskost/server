@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs the server's administration in one command: prerequisites, restic
-# password and repository, alert of the nightly backup, first backup, then
+# Installs the server's administration in one command: prerequisites, the
+# settings of this server (.env, from .env.example), restic password and
+# repository, alert of the nightly backup, first backup, then
 # the nightly backup, the SMTP firewall and the weekly clean-up of Docker
 # images. Safe to run again: what is already there is kept, done steps are
 # skipped (asks for sudo).
@@ -21,6 +22,14 @@ done
 docker info >/dev/null 2>&1 \
   || die "app@install : Docker inaccessible pour $(id -un) ; l'ajouter au groupe docker, puis se reconnecter"
 info "Prérequis présents."
+
+# Settings of this server: created once, then changed by hand.
+if [ -f "$SETTINGS_FILE" ]; then
+  info "Réglages du serveur déjà présents ($SETTINGS_FILE)."
+else
+  cp .env.example "$SETTINGS_FILE"
+  info "Réglages du serveur créés : $SETTINGS_FILE (sauvegardes : $(sed -n 's/^BACKUP_ENVIRONMENTS=//p' "$SETTINGS_FILE"))."
+fi
 
 # A rebuild: the repository is there, its password must be the old one.
 if [ ! -f "$BACKUP_PASSWORD_FILE" ] && sudo test -f "$BACKUP_REPOSITORY/config"; then

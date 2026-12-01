@@ -5,8 +5,23 @@
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Settings of this server: .env of the project (not committed, created from
+# .env.example by make app@install). One KEY=value per line; a variable
+# already set (command line, environment) wins over the file.
+SETTINGS_FILE=".env"
+if [ -f "$SETTINGS_FILE" ]; then
+  while IFS='=' read -r key value || [ -n "$key" ]; do
+    [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+    [ -z "${!key+set}" ] || continue
+    value="${value%$'\r'}"
+    value="${value#\"}"; value="${value%\"}"
+    export "$key=$value"
+  done < "$SETTINGS_FILE"
+  unset key value
+fi
+
 # Backups (make backup@*). Each setting can be overridden from the
-# environment, e.g. BACKUP_SOURCE=/tmp/test make backup@run.
+# environment, e.g. BACKUP_SOURCE=/tmp/test make backup@run, or in .env.
 # restic runs in Docker: nothing to install on the server, same version everywhere.
 RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.19.1}"
 # What is backed up, and the backup directory (excluded from the backup):
@@ -17,6 +32,10 @@ BACKUP_REPOSITORY="${BACKUP_REPOSITORY:-$BACKUP_DIR/restic}"
 BACKUP_RESTORE_DIR="${BACKUP_RESTORE_DIR:-$BACKUP_DIR/restore}"
 # SuiteCRM instances (make backup@restore): one directory per instance.
 SUITECRM_DIR="${SUITECRM_DIR:-$BACKUP_SOURCE/suitecrm}"
+# Environments (APP_ENV) of the SuiteCRM instances that are backed up,
+# separated by spaces, or "all". The others are left out: neither their
+# directory nor the dump of their database. The rest of /srv always is.
+BACKUP_ENVIRONMENTS="${BACKUP_ENVIRONMENTS:-prod}"
 # Kept snapshots: the last 7 days, then 1 per week for 4 weeks, then 1 per month for 12 months.
 BACKUP_KEEP_DAILY="${BACKUP_KEEP_DAILY:-7}"
 BACKUP_KEEP_WEEKLY="${BACKUP_KEEP_WEEKLY:-4}"

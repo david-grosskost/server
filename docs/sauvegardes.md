@@ -7,11 +7,12 @@ n'est pas recopié, une sauvegarde de plus ne coûte presque rien).
 ## Ce qui est sauvegardé
 
 Tout `/srv`, donc pour chaque projet son code de déploiement, ses fichiers `.env` et
-ses secrets, et ses données. Avec trois exceptions :
+ses secrets, et ses données. Avec ces exceptions :
 
 | Exclu | Pourquoi |
 |---|---|
 | `/srv/backups` | le dépôt restic lui-même, et les restaurations en cours |
+| les instances SuiteCRM d'un environnement non choisi (par défaut : tout sauf `prod`) | une démo se recrée ; voir « Quelles instances » plus bas |
 | le contenu de `*/data/db` | les fichiers bruts de MariaDB : copiés pendant que la base tourne, ils peuvent être inutilisables. Les **dumps** les remplacent. |
 | le contenu de `*/data/app/cache` et `*/data/app/public/legacy/cache` | caches de SuiteCRM, reconstruits automatiquement |
 
@@ -23,6 +24,32 @@ dans `/srv/server/data/dumps/<conteneur>.sql.gz` (ex. `demo-core-db.sql.gz`), pu
 sauvegardée avec le reste. Une nouvelle instance est donc prise en compte toute seule.
 Les identifiants sont lus à l'intérieur du conteneur : ils ne sont ni affichés, ni
 écrits sur le serveur.
+
+## Quelles instances
+
+Le réglage `BACKUP_ENVIRONMENTS`, dans le fichier `.env` du serveur (`/srv/server/.env`,
+créé depuis `.env.example` par `make app@install`, jamais commité), donne les
+environnements d'instances SuiteCRM à sauvegarder :
+
+| Valeur | Sauvegardé |
+|---|---|
+| `prod` (par défaut) | les instances de prod seulement |
+| `prod demo` | les prods et les démos |
+| `all` | toutes les instances |
+
+Chaque serveur a le sien : il suffit de modifier la ligne dans `.env`, la sauvegarde
+suivante en tient compte. Pour une seule sauvegarde, la ligne de commande l'emporte :
+`make backup@run BACKUP_ENVIRONMENTS=all`.
+
+L'environnement d'une instance est celui du fichier `compose.<environnement>.yaml` que son
+déploiement a copié à côté de `compose.yaml` (`compose.prod.yaml`, `compose.demo.yaml`).
+Une instance sans ce fichier, ou avec plusieurs, est sauvegardée quand même. Une instance
+laissée de côté l'est entièrement : ni son dossier, ni le dump de sa base. Chaque
+sauvegarde affiche les instances gardées et celles laissées de côté.
+
+La règle vaut aussi avant un déploiement : la sauvegarde `pre-deploy` d'une démo ne
+contient pas la démo, et `make backup@restore` ne peut pas la restaurer. Les sauvegardes
+faites avant ce réglage la contiennent toujours.
 
 ## Avant chaque déploiement
 

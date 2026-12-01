@@ -37,11 +37,20 @@ déjà là (reconstruction), il demande son mot de passe au lieu d'en générer 
 
 `make` sans argument liste toutes les commandes disponibles.
 
+## Réglages du serveur
+
+Chaque serveur a ses réglages dans `/srv/server/.env`, créé depuis `.env.example` par
+`make app@install` et jamais commité : c'est là qu'on les change.
+
+| Réglage | Défaut | Rôle |
+|---|---|---|
+| `BACKUP_ENVIRONMENTS` | `prod` | environnements des instances SuiteCRM sauvegardées (`prod`, `prod demo`, `all`), voir [Sauvegardes](docs/sauvegardes.md#quelles-instances) |
+
 ## Documentation
 
 | Page | Contenu |
 |---|---|
-| [Sauvegardes](docs/sauvegardes.md) | ce qui est sauvegardé, rétention, commandes, vérifications |
+| [Sauvegardes](docs/sauvegardes.md) | ce qui est sauvegardé (instances choisies par environnement), rétention, commandes, vérifications |
 | [Pare-feu SMTP](docs/pare-feu.md) | e-mails sortants réservés à la prod, commandes, vérifications |
 | [Images Docker](docs/docker.md) | nettoyage hebdomadaire : ce qui est gardé, commandes |
 | [Reconstruire le serveur](docs/reconstruire-le-serveur.md) | remonter un VPS neuf : système, SSH, Docker, pare-feu, GitHub, DNS, puis `/srv` |

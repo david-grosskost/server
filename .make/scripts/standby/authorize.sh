@@ -33,7 +33,7 @@ read -r -p "  Clé : " key
 printf '\n  2. Colle le mot de passe des copies de %s, puis Entrée. Rien ne s'"'"'affiche.\n\n' "$from"
 read -r -s -p "  Mot de passe : " password
 printf '\n'
-[ "${#password}" -ge 20 ] || die "standby@authorize : mot de passe trop court (celui de $STANDBY_PASSWORD_FILE sur $from)"
+[ "${#password}" -ge 20 ] || die "standby@authorize : mot de passe trop court (celui de $STANDBY_SECRETS_DIR/<serveur de secours>/password sur $from)"
 
 user="standby-$from"
 home="$STANDBY_RECEIVE_DIR/$from"

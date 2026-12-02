@@ -45,14 +45,14 @@ Chaque serveur a ses réglages dans `/srv/server/.env`, créé depuis `.env.exam
 | Réglage | Défaut | Rôle |
 |---|---|---|
 | `BACKUP_ENVIRONMENTS` | `prod` | environnements des instances SuiteCRM sauvegardées (`prod`, `prod demo`, `all`), voir [Sauvegardes](docs/sauvegardes.md#quelles-instances) |
-| `STANDBY_HOST` | vide | serveur de secours qui reçoit la copie horaire des prods (ex. `vps-ovh.david-grosskost.fr`), voir [Copie de secours](docs/secours.md) |
+| `STANDBY_HOST` | vide | serveur de secours qui reçoit les copies des prods (ex. `vps-ovh.david-grosskost.fr`) ; `STANDBY_EVERY` (minutes, `60` par défaut) et `STANDBY` (`on`, `off`) aussi, chaque client pouvant les changer dans le `.env` de son dépôt : voir [Copie de secours](docs/secours.md) |
 
 ## Documentation
 
 | Page | Contenu |
 |---|---|
 | [Sauvegardes](docs/sauvegardes.md) | ce qui est sauvegardé (instances choisies par environnement), rétention, commandes, vérifications |
-| [Copie de secours](docs/secours.md) | copie horaire des prods vers l'autre serveur, mise en place, commandes |
+| [Copie de secours](docs/secours.md) | copie régulière des prods vers un autre serveur, réglages par client, mise en place, commandes |
 | [Pare-feu SMTP](docs/pare-feu.md) | e-mails sortants réservés à la prod, commandes, vérifications |
 | [Images Docker](docs/docker.md) | nettoyage hebdomadaire : ce qui est gardé, commandes |
 | [Reconstruire le serveur](docs/reconstruire-le-serveur.md) | remonter un VPS neuf : système, SSH, Docker, pare-feu, GitHub, DNS, puis `/srv` |

@@ -4,7 +4,8 @@
 # its directory and dump into this server's restic repository there, tagged
 # with the instance's name. A failover restores its latest copy.
 #
-# Only the prod instances: a demo is recreated, a staging is not urgent. Each
+# Only the prod instances that run (a stopped one is not in service): a demo
+# is recreated, a staging is not urgent. Each
 # one follows the settings of this server (.env), or those of the .env of
 # its directory (its project's): STANDBY (on, off), STANDBY_HOST,
 # STANDBY_EVERY (minutes, a multiple of 15). It is due when its last copy is
@@ -83,13 +84,20 @@ for dir in "$SUITECRM_DIR"/*/; do
     continue
   fi
 
-  paths=("$dir")
-  if docker ps --format '{{.Names}}' | grep -qx "$instance-db"; then
-    dump_database "$instance-db"
-    paths+=("$PWD/$BACKUP_DUMP_DIR/$instance-db.sql.gz")
-  else
-    info "⚠ $instance-db arrêté : copie sans dump de la base (instance arrêtée ?)"
+  # A stopped prod is not in service (e.g. the old copy on a server back
+  # after a failover): copying it would only bury the good copies.
+  running="$(docker ps --format '{{.Names}}')"
+  if ! grep -qx "$instance-app" <<< "$running"; then
+    info "$instance arrêtée sur ce serveur : pas de copie."
+    continue
   fi
+  if ! grep -qx "$instance-db" <<< "$running"; then
+    info "⚠ $instance : base $instance-db arrêtée, copie impossible."
+    failed=1
+    continue
+  fi
+  dump_database "$instance-db"
+  paths=("$dir" "$PWD/$BACKUP_DUMP_DIR/$instance-db.sql.gz")
   info "$instance → $host (toutes les $every min)"
   if restic_standby_run "$host" backup "${paths[@]}" \
       --tag standby --tag "$instance" \

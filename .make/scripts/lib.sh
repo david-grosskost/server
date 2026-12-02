@@ -287,20 +287,27 @@ use_standby_copies () {
 # @param string $2 Path, e.g. /domain/zone/example.com/record
 # @param string $3 Body (JSON), may be empty
 ovh_api () {
-  local method="$1" url="$DNS_API$2" body="${3:-}" key secret consumer time signature
+  local method="$1" url="$DNS_API$2" body="${3:-}" key secret consumer time signature answer code
   [ -f "$DNS_CREDENTIALS_FILE" ] || die "dns : $DNS_CREDENTIALS_FILE absent → make dns@credentials"
   key="$(sed -n 's/^OVH_APPLICATION_KEY=//p' "$DNS_CREDENTIALS_FILE")"
   secret="$(sed -n 's/^OVH_APPLICATION_SECRET=//p' "$DNS_CREDENTIALS_FILE")"
   consumer="$(sed -n 's/^OVH_CONSUMER_KEY=//p' "$DNS_CREDENTIALS_FILE")"
   time="$(curl -fsS -m 10 "$DNS_API/auth/time")" || die "dns : API OVH injoignable"
   signature="\$1\$$(printf '%s+%s+%s+%s+%s+%s' "$secret" "$consumer" "$method" "$url" "$body" "$time" | sha1sum | cut -d' ' -f1)"
-  curl -fsS -m 20 -X "$method" "$url" \
+  answer="$(curl -sS -m 20 -X "$method" "$url" -w '\n%{http_code}' \
     -H "Content-Type: application/json" \
     -H "X-Ovh-Application: $key" \
     -H "X-Ovh-Consumer: $consumer" \
     -H "X-Ovh-Timestamp: $time" \
     -H "X-Ovh-Signature: $signature" \
-    ${body:+--data-raw "$body"}
+    ${body:+--data-raw "$body"})" || die "dns : API OVH injoignable ($method $2)"
+  code="${answer##*$'\n'}"
+  answer="${answer%$'\n'*}"
+  if [ "${code:0:1}" != 2 ]; then
+    printf 'dns : OVH refuse %s %s (HTTP %s) : %s\n' "$method" "$2" "$code" "$answer" >&2
+    return 1
+  fi
+  printf '%s\n' "$answer"
 }
 
 # Prints the public IPv4 address of this server: that of its default route.

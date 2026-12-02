@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Points an address of a prod to a server: its A record, with a short life
-# (DNS_TTL, one minute), created if missing. The zone is the last two parts
-# of the address (david-grosskost.fr), or DNS_ZONE.
+# (DNS_TTL, one minute), created if missing, in the zone DNS_ZONE (the
+# only one the key may change).
 #
 # @usage make dns@point NAME=cyclo-simon.david-grosskost.fr [IP=<address>]
 #        (IP: this server's by default)
@@ -13,7 +13,7 @@ name="${NAME:-}"
   || die "dns@point : NAME=<adresse complète> (ex. cyclo-simon.david-grosskost.fr)"
 ip="${IP:-$(server_ip)}"
 [[ $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "dns@point : adresse IP invalide : « $ip »"
-zone="${DNS_ZONE:-$(printf '%s' "$name" | awk -F. '{print $(NF-1)"."$NF}')}"
+zone="$DNS_ZONE"
 sub="${name%."$zone"}"
 [ "$sub" != "$name" ] && [ -n "$sub" ] || die "dns@point : $name n'est pas dans la zone $zone"
 

@@ -87,9 +87,10 @@ sur chaque serveur qui peut servir de secours (`secrets/ovh-dns`, lisible par l'
 seul) : la bascule tourne sur le serveur qui marche.
 
 1. Créer la clé (connecté à l'espace client OVH) :
-   [eu.api.ovh.com/createToken](https://eu.api.ovh.com/createToken/?GET=/domain/zone&GET=/domain/zone/david-grosskost.fr/*&POST=/domain/zone/david-grosskost.fr/*&PUT=/domain/zone/david-grosskost.fr/*),
-   nom `bascule-<serveur>`, validité **Unlimited**. Les droits sont déjà remplis : lire la
-   liste des zones, lire, créer et modifier les entrées de `david-grosskost.fr`.
+   [eu.api.ovh.com/createToken](https://eu.api.ovh.com/createToken/?GET=/domain/zone/david-grosskost.fr/*&POST=/domain/zone/david-grosskost.fr/*&PUT=/domain/zone/david-grosskost.fr/*),
+   nom `bascule-<serveur>`, validité **Unlimited**. Les trois droits sont déjà remplis :
+   lire, créer et modifier les entrées de `david-grosskost.fr` (`DNS_ZONE`), rien d'autre.
+   Une méthode (GET, POST, PUT) n'y figure qu'une fois : OVH ne garde que la première.
 2. Sur le serveur : `make dns@credentials`, puis coller les trois parties (Application
    Key, Application Secret, Consumer Key). Rien ne s'affiche ; la clé est vérifiée
    auprès d'OVH.

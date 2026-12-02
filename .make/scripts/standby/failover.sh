@@ -117,14 +117,14 @@ cat <<MSG
   $INSTANCE tourne sur $STANDBY_NAME depuis la copie de $from ($(( $(date +%s) - started )) s).
   https://$app_host y mène d'ici une minute.$([ -e "$aside" ] && printf '\n  Ancien dossier de %s ici, mis de côté : %s' "$INSTANCE" "$aside")
 
-  Quand $from repart, sur $from, AVANT TOUT : arrêter l'ancienne $INSTANCE
-  (sinon ses tâches planifiées tournent aussi, e-mails compris) :
+  Sur $from, si $INSTANCE y tourne encore ou quand ce serveur repart, AVANT TOUT :
+  l'arrêter (sinon ses tâches planifiées tournent aussi, e-mails compris) :
     cd /srv/server && make instance@stop INSTANCE=$INSTANCE
-  Puis le retour : docs/secours.md, « Revenir sur le serveur d'origine ».
 
-  GitHub déploie encore $INSTANCE sur $from (DEPLOY_HOST de son environnement
-  production) : aucun déploiement de $INSTANCE avant son retour sur $from.
-  Les utilisateurs se reconnectent (sessions perdues) ; un navigateur peut
-  garder l'ancienne adresse quelques minutes (Chrome : le redémarrer).
+  GitHub déploie $INSTANCE sur le serveur de DEPLOY_HOST (environnement production
+  de son dépôt) : si ce n'est pas $STANDBY_NAME, aucun déploiement avant le retour
+  de $INSTANCE sur ce serveur-là (docs/secours.md, « Revenir sur le serveur d'origine »).
+  Les utilisateurs se reconnectent (sessions perdues) ; un navigateur peut garder
+  l'ancienne adresse quelques minutes (Chrome : le redémarrer).
 
 MSG

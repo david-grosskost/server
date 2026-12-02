@@ -119,7 +119,12 @@ cat <<MSG
 
   Quand $from repart, sur $from, AVANT TOUT : arrêter l'ancienne $INSTANCE
   (sinon ses tâches planifiées tournent aussi, e-mails compris) :
-    cd /srv/server && make standby@stop INSTANCE=$INSTANCE
+    cd /srv/server && make instance@stop INSTANCE=$INSTANCE
   Puis le retour : docs/secours.md, « Revenir sur le serveur d'origine ».
+
+  GitHub déploie encore $INSTANCE sur $from (DEPLOY_HOST de son environnement
+  production) : aucun déploiement de $INSTANCE avant son retour sur $from.
+  Les utilisateurs se reconnectent (sessions perdues) ; un navigateur peut
+  garder l'ancienne adresse quelques minutes (Chrome : le redémarrer).
 
 MSG

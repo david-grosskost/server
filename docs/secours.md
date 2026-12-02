@@ -117,15 +117,29 @@ taper le nom de l'instance, puis :
    téléchargée) et attend qu'il soit prêt ;
 3. vérifie qu'il répond sur ce serveur, **puis seulement** fait pointer l'adresse ici.
 
-Compter 3 minutes environ, plus une minute pour que les visiteurs suivent. Ce qui a été
-saisi après la dernière copie est perdu (au plus `STANDBY_EVERY` minutes).
+Compter 3 minutes environ (33 secondes à l'essai du 2 décembre 2026, image déjà là), plus
+une minute pour que les visiteurs suivent. Ce qui a été saisi après la dernière copie est
+perdu (au plus `STANDBY_EVERY` minutes).
+
+Après la bascule :
+
+- **Ne rien déployer** sur cette prod avant son retour : GitHub la déploie toujours sur le
+  serveur d'origine (`DEPLOY_HOST` de l'environnement `production` de son dépôt), où il
+  redémarrerait l'ancienne instance.
+- **Les utilisateurs se reconnectent** : les sessions ne font pas partie de la copie.
+- **Un navigateur peut garder l'ancienne adresse** quelques minutes et afficher
+  « 404 page not found » (le serveur d'origine, sans l'instance) : Chrome l'a gardée,
+  Firefox non. Redémarrer le navigateur, ou attendre.
+- **Durée de vie de l'adresse** : elle ne compte que si elle a été raccourcie **avant** la
+  panne (`make dns@point` une fois, à la mise en place) ; sinon, les caches peuvent garder
+  l'ancienne adresse jusqu'à une heure.
 
 **Quand le serveur en panne repart**, son ancienne instance redémarre avec lui. Elle ne
 reçoit plus de visiteurs, mais ses tâches planifiées tourneraient (e-mails compris). Sur
 ce serveur, **avant tout** :
 
 ```bash
-cd /srv/server && make standby@stop INSTANCE=cyclo-simon
+cd /srv/server && make instance@stop INSTANCE=cyclo-simon
 ```
 
 Une instance arrêtée n'est plus copiée (elle n'est pas en service).
@@ -136,10 +150,10 @@ Une fois le serveur d'origine réparé, l'instance revient avec la même command
 l'autre sens. Il faut que le serveur de secours copie à son tour vers le serveur
 d'origine (« Mise en place » dans l'autre sens, une fois pour toutes).
 
-1. Sur le serveur d'origine : `make standby@stop INSTANCE=<instance>` (si pas déjà fait).
+1. Sur le serveur d'origine : `make instance@stop INSTANCE=<instance>` (si pas déjà fait).
 2. Sur le serveur de secours, au moment choisi (quelques minutes de coupure) : une copie
    fraîche, puis l'arrêt :
-   `STANDBY_FORCE=1 make standby@run && make standby@stop INSTANCE=<instance>`.
+   `STANDBY_FORCE=1 make standby@run && make instance@stop INSTANCE=<instance>`.
 3. Sur le serveur d'origine :
    `make standby@failover FROM=<serveur de secours> INSTANCE=<instance>`. L'ancien
    dossier de l'instance y est mis de côté (`<instance>.before-failover-<date>`).
@@ -166,7 +180,7 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 | `make standby@alert` | serveur qui envoie | alerte Healthchecks.io de la copie |
 | `make standby@prepare` | serveur de secours | télécharge l'image de chaque prod reçue (chaque nuit) |
 | `make standby@failover FROM=<serveur> INSTANCE=<instance> [SNAPSHOT=<id>]` | serveur de secours | bascule : l'instance repart ici, son adresse suit |
-| `make standby@stop INSTANCE=<instance>` | serveur revenu | arrête l'ancienne instance, sans rien supprimer |
+| `make instance@stop INSTANCE=<instance>` | serveur revenu, ou de secours au retour | arrête une instance, sans rien supprimer |
 | `make dns@credentials` | chaque serveur de secours | range la clé OVH de la bascule |
 | `make dns@point NAME=<adresse> [IP=…]` | où l'on veut | fait pointer une adresse vers ce serveur (durée de vie 1 min) |
 

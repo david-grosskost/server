@@ -11,7 +11,8 @@ OVH. Chaque serveur peut être à la fois celui qui envoie et celui qui reçoit.
 
 ## Ce qui est copié
 
-Pour chaque instance de prod du serveur (`compose.prod.yaml` dans son dossier) : son
+Pour chaque instance de prod **en service** du serveur (`compose.prod.yaml` dans son
+dossier, conteneurs démarrés) : son
 dossier `/srv/suitecrm/<instance>` (fichiers, réglages, secrets de l'instance) et le dump
 de sa base, fait juste avant. Comme pour les sauvegardes nocturnes, ni les fichiers bruts
 de MariaDB, ni les caches. Les démos et les autres environnements ne sont pas copiés.
@@ -78,6 +79,79 @@ pour un client qui va ailleurs, refaire 1 à 3 avec `HOST=<son serveur de secour
    **Period 1 hour**, **Grace 1 hour**. Puis `make standby@alert` sur le serveur qui
    envoie, et coller son adresse de signal.
 
+## La clé OVH de la bascule
+
+La bascule fait pointer l'adresse du client vers le serveur de secours, par l'API d'OVH.
+Elle utilise une clé **à part**, limitée à l'annuaire (DNS) de `david-grosskost.fr`, rangée
+sur chaque serveur qui peut servir de secours (`secrets/ovh-dns`, lisible par l'utilisateur
+seul) : la bascule tourne sur le serveur qui marche.
+
+1. Créer la clé (connecté à l'espace client OVH) :
+   [eu.api.ovh.com/createToken](https://eu.api.ovh.com/createToken/?GET=/domain/zone&GET=/domain/zone/david-grosskost.fr/*&POST=/domain/zone/david-grosskost.fr/*&PUT=/domain/zone/david-grosskost.fr/*),
+   nom `bascule-<serveur>`, validité **Unlimited**. Les droits sont déjà remplis : lire la
+   liste des zones, lire, créer et modifier les entrées de `david-grosskost.fr`.
+2. Sur le serveur : `make dns@credentials`, puis coller les trois parties (Application
+   Key, Application Secret, Consumer Key). Rien ne s'affiche ; la clé est vérifiée
+   auprès d'OVH.
+
+`make dns@point NAME=<adresse> [IP=<adresse IP>]` fait pointer une adresse vers ce
+serveur (ou `IP`), avec une durée de vie d'une minute : la bascule s'en sert, et on peut
+s'en servir pour raccourcir d'avance la durée de vie de l'adresse d'une prod.
+
+## Basculer
+
+Quand le serveur d'une prod est en panne, et qu'on a décidé de basculer, sur le serveur
+de secours :
+
+```bash
+cd /srv/server && make standby@failover FROM=vps-hostinger INSTANCE=cyclo-simon
+```
+
+Elle montre la copie utilisée (la dernière ; `SNAPSHOT=<id>` pour une plus ancienne, voir
+`make standby@snapshots` sur le serveur qui envoie, ou les copies reçues), demande de
+taper le nom de l'instance, puis :
+
+1. remet en place le dossier de l'instance et sa base, depuis la copie ;
+2. démarre SuiteCRM (image déjà là grâce au téléchargement de chaque nuit, sinon
+   téléchargée) et attend qu'il soit prêt ;
+3. vérifie qu'il répond sur ce serveur, **puis seulement** fait pointer l'adresse ici.
+
+Compter 3 minutes environ, plus une minute pour que les visiteurs suivent. Ce qui a été
+saisi après la dernière copie est perdu (au plus `STANDBY_EVERY` minutes).
+
+**Quand le serveur en panne repart**, son ancienne instance redémarre avec lui. Elle ne
+reçoit plus de visiteurs, mais ses tâches planifiées tourneraient (e-mails compris). Sur
+ce serveur, **avant tout** :
+
+```bash
+cd /srv/server && make standby@stop INSTANCE=cyclo-simon
+```
+
+Une instance arrêtée n'est plus copiée (elle n'est pas en service).
+
+## Revenir sur le serveur d'origine
+
+Une fois le serveur d'origine réparé, l'instance revient avec la même commande, dans
+l'autre sens. Il faut que le serveur de secours copie à son tour vers le serveur
+d'origine (« Mise en place » dans l'autre sens, une fois pour toutes).
+
+1. Sur le serveur d'origine : `make standby@stop INSTANCE=<instance>` (si pas déjà fait).
+2. Sur le serveur de secours, au moment choisi (quelques minutes de coupure) : une copie
+   fraîche, puis l'arrêt :
+   `STANDBY_FORCE=1 make standby@run && make standby@stop INSTANCE=<instance>`.
+3. Sur le serveur d'origine :
+   `make standby@failover FROM=<serveur de secours> INSTANCE=<instance>`. L'ancien
+   dossier de l'instance y est mis de côté (`<instance>.before-failover-<date>`).
+4. Vérifier, puis supprimer les dossiers mis de côté et l'instance arrêtée du serveur de
+   secours.
+
+## L'image téléchargée d'avance
+
+Chaque nuit vers 5 h, un serveur de secours lit dans la dernière copie de chaque prod
+qu'il reçoit son image et sa version, et la télécharge (`make standby@prepare`) : le jour
+d'une bascule, elle est déjà là. `make standby@schedule` le programme sur un serveur qui
+reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en envoie).
+
 ## Commandes
 
 | Commande | Où | Rôle |
@@ -85,10 +159,15 @@ pour un client qui va ailleurs, refaire 1 à 3 avec `HOST=<son serveur de secour
 | `make standby@init [HOST=<serveur>]` | serveur qui envoie | clé, mot de passe, empreinte, puis dépôt de copies, pour `STANDBY_HOST` ou `HOST` |
 | `make standby@authorize FROM=<serveur>` | serveur de secours | autorise un serveur qui envoie, garde son mot de passe |
 | `make standby@run` | serveur qui envoie | les copies dont c'est le tour ; `STANDBY_FORCE=1` : toutes, maintenant |
-| `make standby@schedule` | serveur qui envoie | un passage tous les quarts d'heure |
+| `make standby@schedule` | chaque serveur | copie tous les quarts d'heure (s'il envoie), image chaque nuit (s'il reçoit) |
 | `make standby@snapshots [HOST=<serveur>]` | serveur qui envoie | les copies présentes sur chaque serveur de secours, et leur taille |
 | `make standby@logs` | serveur qui envoie | journal des copies, prochaine copie |
 | `make standby@alert` | serveur qui envoie | alerte Healthchecks.io de la copie |
+| `make standby@prepare` | serveur de secours | télécharge l'image de chaque prod reçue (chaque nuit) |
+| `make standby@failover FROM=<serveur> INSTANCE=<instance> [SNAPSHOT=<id>]` | serveur de secours | bascule : l'instance repart ici, son adresse suit |
+| `make standby@stop INSTANCE=<instance>` | serveur revenu | arrête l'ancienne instance, sans rien supprimer |
+| `make dns@credentials` | chaque serveur de secours | range la clé OVH de la bascule |
+| `make dns@point NAME=<adresse> [IP=…]` | où l'on veut | fait pointer une adresse vers ce serveur (durée de vie 1 min) |
 
 ## Vérifier que tout va bien
 

@@ -91,6 +91,15 @@ STANDBY_PING_FILE="secrets/healthcheck-standby"
 # minutes, each instance copied when its STANDBY_EVERY is due.
 STANDBY_UNIT="srv-standby"
 
+# DNS of the prod addresses (make dns@*), see docs/secours.md: a failover
+# points the client's address to the standby server through the OVH API,
+# with a key limited to the DNS zones (make dns@credentials).
+DNS_CREDENTIALS_FILE="secrets/ovh-dns"
+DNS_API="${DNS_API:-https://eu.api.ovh.com/1.0}"
+# Life of a prod address in the caches of the Internet: short, so that a
+# failover is seen within a minute.
+DNS_TTL="${DNS_TTL:-60}"
+
 # Docker images clean-up (make docker@*), see docs/docker.md. Per image
 # repository, the most recent tags are kept (the version in service and the
 # previous one, for a rollback), besides every image a container uses.
@@ -253,6 +262,48 @@ standby_settings () {
     done < "$1/.env"
   fi
   printf 'STANDBY=%s\nSTANDBY_HOST=%s\nSTANDBY_EVERY=%s\n' "$on" "$host" "$every"
+}
+
+# On a standby server: points restic_run to the copies received from another
+# server (make standby@authorize), with their password. Read only: never
+# locks the repository, which belongs to the sending server.
+#
+# @param string $1 Sending server, e.g. vps-hostinger
+use_standby_copies () {
+  [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "secours : FROM invalide : « $1 »"
+  BACKUP_REPOSITORY="$STANDBY_RECEIVE_DIR/$1/restic"
+  BACKUP_PASSWORD_FILE="secrets/standby-from-$1-password"
+  BACKUP_CACHE_DIR="data/restic-cache-standby-$1"
+  [ -f "$BACKUP_PASSWORD_FILE" ] || die "secours : $BACKUP_PASSWORD_FILE absent : $1 n'envoie pas ses copies ici (make standby@authorize FROM=$1)"
+  sudo test -f "$BACKUP_REPOSITORY/config" || die "secours : aucune copie de $1 dans $BACKUP_REPOSITORY"
+}
+
+# Calls the OVH API with the key of make dns@credentials, and prints its
+# answer (JSON). Signed as the API asks: the secrets never leave this server.
+#
+# @param string $1 Method (GET, POST, PUT)
+# @param string $2 Path, e.g. /domain/zone/example.com/record
+# @param string $3 Body (JSON), may be empty
+ovh_api () {
+  local method="$1" url="$DNS_API$2" body="${3:-}" key secret consumer time signature
+  [ -f "$DNS_CREDENTIALS_FILE" ] || die "dns : $DNS_CREDENTIALS_FILE absent → make dns@credentials"
+  key="$(sed -n 's/^OVH_APPLICATION_KEY=//p' "$DNS_CREDENTIALS_FILE")"
+  secret="$(sed -n 's/^OVH_APPLICATION_SECRET=//p' "$DNS_CREDENTIALS_FILE")"
+  consumer="$(sed -n 's/^OVH_CONSUMER_KEY=//p' "$DNS_CREDENTIALS_FILE")"
+  time="$(curl -fsS -m 10 "$DNS_API/auth/time")" || die "dns : API OVH injoignable"
+  signature="\$1\$$(printf '%s+%s+%s+%s+%s+%s' "$secret" "$consumer" "$method" "$url" "$body" "$time" | sha1sum | cut -d' ' -f1)"
+  curl -fsS -m 20 -X "$method" "$url" \
+    -H "Content-Type: application/json" \
+    -H "X-Ovh-Application: $key" \
+    -H "X-Ovh-Consumer: $consumer" \
+    -H "X-Ovh-Timestamp: $time" \
+    -H "X-Ovh-Signature: $signature" \
+    ${body:+--data-raw "$body"}
+}
+
+# Prints the public IPv4 address of this server: that of its default route.
+server_ip () {
+  ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 }
 
 # Sends a signal to a Healthchecks.io check, whose ping URL is in a file.

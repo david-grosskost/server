@@ -30,40 +30,6 @@
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 
-# Dumps the database of a MariaDB container into BACKUP_DUMP_DIR/<container>.sql.gz.
-# Credentials are read inside the container, from the variables of the
-# official image: nothing is printed or written on the host.
-#
-# @param string $1 Container name
-dump_database () {
-  local file="$BACKUP_DUMP_DIR/$1.sql.gz"
-  info "Dump de la base : $1"
-  # Single quotes: expanded inside the container, not here.
-  # shellcheck disable=SC2016
-  docker exec "$1" sh -c '
-    if [ -n "${MARIADB_DATABASE:-}" ]; then set -- --databases "$MARIADB_DATABASE"
-    else set -- --all-databases; fi
-    MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb-dump -uroot \
-      --single-transaction --routines --triggers --events "$@"' \
-    | gzip > "$file.tmp"
-  # Renamed once complete: a failed dump never replaces the previous one.
-  mv "$file.tmp" "$file"
-}
-
-# Prints the environment of a SuiteCRM instance: the <env> of its single
-# compose.<env>.yaml overlay, or nothing when there is none or several.
-#
-# @param string $1 Instance directory
-instance_environment () {
-  local overlays=() file
-  for file in "$1"/compose.*.yaml; do
-    [ -f "$file" ] && overlays+=("$file")
-  done
-  [ "${#overlays[@]}" = 1 ] || return 0
-  file="${overlays[0]##*/compose.}"
-  printf '%s\n' "${file%.yaml}"
-}
-
 # Tells whether an environment is one of BACKUP_ENVIRONMENTS.
 #
 # @param string $1 Environment

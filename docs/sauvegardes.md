@@ -147,7 +147,8 @@ est injoignable, la sauvegarde continue (le signal manquant déclenchera l'alert
 
 Les sauvegardes sont sur le même disque que le serveur : elles protègent d'une
 erreur (fichier supprimé, mise à jour ratée, base abîmée), pas de la perte du
-serveur. Une copie hors du serveur (stockage objet) est prévue plus tard.
+serveur. Les prods ont en plus une [copie régulière sur un autre serveur](secours.md) ;
+une copie de tout le serveur ailleurs (stockage objet) est prévue plus tard.
 
 ## Vérifier que tout va bien
 

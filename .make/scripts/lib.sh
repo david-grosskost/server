@@ -96,6 +96,8 @@ STANDBY_UNIT="srv-standby"
 # with a key limited to the DNS zones (make dns@credentials).
 DNS_CREDENTIALS_FILE="secrets/ovh-dns"
 DNS_API="${DNS_API:-https://eu.api.ovh.com/1.0}"
+# The DNS zone of the prod addresses: the key's rights are limited to it.
+DNS_ZONE="${DNS_ZONE:-david-grosskost.fr}"
 # Life of a prod address in the caches of the Internet: short, so that a
 # failover is seen within a minute.
 DNS_TTL="${DNS_TTL:-60}"

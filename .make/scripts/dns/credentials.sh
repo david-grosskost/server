@@ -26,5 +26,6 @@ mkdir -p "$(dirname "$DNS_CREDENTIALS_FILE")"
   "$key" "$secret" "$consumer" > "$DNS_CREDENTIALS_FILE" )
 info "Clé enregistrée dans $DNS_CREDENTIALS_FILE."
 
-zones="$(ovh_api GET /domain/zone)" || die "dns@credentials : clé refusée par OVH (droits GET /domain/zone ?)"
-info "Clé acceptée. Zones DNS visibles : $(printf '%s' "$zones" | tr -d '[]"' | tr ',' ' ')"
+ovh_api GET "/domain/zone/$DNS_ZONE/record?fieldType=A" >/dev/null \
+  || die "dns@credentials : clé refusée par OVH pour la zone $DNS_ZONE (droits GET /domain/zone/$DNS_ZONE/* ?)"
+info "Clé acceptée : elle lit les entrées de la zone $DNS_ZONE."

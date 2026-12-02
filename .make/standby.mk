@@ -1,8 +1,8 @@
-# standby: hourly copy of the prod instances to the standby server, see docs/secours.md.
+# standby: copies of the prod instances to a standby server, and the failover, see docs/secours.md.
 
 STANDBY_SCRIPTS := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/scripts
 
-.PHONY: standby@init standby@authorize standby@run standby@snapshots standby@schedule standby@logs standby@alert
+.PHONY: standby@init standby@authorize standby@run standby@snapshots standby@schedule standby@logs standby@alert standby@prepare standby@failover standby@stop
 
 standby@init:
 	@$(STANDBY_SCRIPTS)/standby/init.sh
@@ -24,3 +24,12 @@ standby@logs:
 
 standby@alert:
 	@$(STANDBY_SCRIPTS)/standby/alert.sh
+
+standby@prepare:
+	@$(STANDBY_SCRIPTS)/standby/prepare.sh
+
+standby@failover:
+	@$(STANDBY_SCRIPTS)/standby/failover.sh
+
+standby@stop:
+	@$(STANDBY_SCRIPTS)/standby/stop.sh

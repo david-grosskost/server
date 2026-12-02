@@ -52,7 +52,7 @@ Chaque serveur a ses réglages dans `/srv/server/.env`, créé depuis `.env.exam
 | Page | Contenu |
 |---|---|
 | [Sauvegardes](docs/sauvegardes.md) | ce qui est sauvegardé (instances choisies par environnement), rétention, commandes, vérifications |
-| [Copie de secours](docs/secours.md) | copie régulière des prods vers un autre serveur, réglages par client, mise en place, commandes |
+| [Copie de secours](docs/secours.md) | copie régulière des prods vers un autre serveur, réglages par client, bascule et retour, clé OVH, commandes |
 | [Pare-feu SMTP](docs/pare-feu.md) | e-mails sortants réservés à la prod, commandes, vérifications |
 | [Images Docker](docs/docker.md) | nettoyage hebdomadaire : ce qui est gardé, commandes |
 | [Reconstruire le serveur](docs/reconstruire-le-serveur.md) | remonter un VPS neuf : système, SSH, Docker, pare-feu, GitHub, DNS, puis `/srv` |

@@ -86,11 +86,20 @@ Elle utilise une clé **à part**, limitée à l'annuaire (DNS) de `david-grossk
 sur chaque serveur qui peut servir de secours (`secrets/ovh-dns`, lisible par l'utilisateur
 seul) : la bascule tourne sur le serveur qui marche.
 
-1. Créer la clé (connecté à l'espace client OVH) :
-   [eu.api.ovh.com/createToken](https://eu.api.ovh.com/createToken/?GET=/domain/zone/david-grosskost.fr/*&POST=/domain/zone/david-grosskost.fr/*&PUT=/domain/zone/david-grosskost.fr/*),
-   nom `bascule-<serveur>`, validité **Unlimited**. Les trois droits sont déjà remplis :
-   lire, créer et modifier les entrées de `david-grosskost.fr` (`DNS_ZONE`), rien d'autre.
-   Une méthode (GET, POST, PUT) n'y figure qu'une fois : OVH ne garde que la première.
+1. Créer la clé (connecté à l'espace client OVH) avec le formulaire
+   [eu.api.ovh.com/createToken](https://eu.api.ovh.com/createToken/) : nom
+   `bascule-<serveur>`, validité **Unlimited**, et trois droits, en ajoutant les lignes
+   avec le bouton **+** :
+
+   | Méthode | Chemin |
+   |---|---|
+   | GET | `/domain/zone/david-grosskost.fr/*` |
+   | POST | `/domain/zone/david-grosskost.fr/*` |
+   | PUT | `/domain/zone/david-grosskost.fr/*` |
+
+   Pas de lien pré-rempli : OVH n'en garde que le premier droit (vu le 2 décembre 2026).
+   Les clés existantes se voient, et se suppriment, dans l'espace client :
+   **Identité, Sécurité & Opérations › Clés API**.
 2. Sur le serveur : `make dns@credentials`, puis coller les trois parties (Application
    Key, Application Secret, Consumer Key). Rien ne s'affiche ; la clé est vérifiée
    auprès d'OVH.

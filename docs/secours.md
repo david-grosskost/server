@@ -159,6 +159,9 @@ d'origine (« Mise en place » dans l'autre sens, une fois pour toutes).
    dossier de l'instance y est mis de côté (`<instance>.before-failover-<date>`).
 4. Vérifier, puis supprimer les dossiers mis de côté et l'instance arrêtée du serveur de
    secours.
+5. Sur le serveur de secours, supprimer les copies qu'il a faites de l'instance pendant
+   qu'elle y tournait (elles ne servent plus) :
+   `make standby@forget INSTANCE=<instance>`, qui les liste et demande de taper son nom.
 
 ## L'image téléchargée d'avance
 
@@ -176,6 +179,7 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 | `make standby@run` | serveur qui envoie | les copies dont c'est le tour ; `STANDBY_FORCE=1` : toutes, maintenant |
 | `make standby@schedule` | chaque serveur | copie tous les quarts d'heure (s'il envoie), image chaque nuit (s'il reçoit) |
 | `make standby@snapshots [HOST=<serveur>]` | serveur qui envoie | les copies présentes sur chaque serveur de secours, et leur taille |
+| `make standby@forget INSTANCE=<instance> [HOST=<serveur>]` | serveur qui envoie | supprime les copies d'une instance qui ne tourne plus ici (après un retour de bascule, un client parti) |
 | `make standby@logs` | serveur qui envoie | journal des copies, prochaine copie |
 | `make standby@alert` | serveur qui envoie | alerte Healthchecks.io de la copie |
 | `make standby@prepare` | serveur de secours | télécharge l'image de chaque prod reçue (chaque nuit) |

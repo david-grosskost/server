@@ -89,6 +89,9 @@ app_host="$(sudo sed -n 's/^APP_HOST=//p' "$instance_dir/.env.local" | tail -n 1
 #
 # @param string $@ docker compose arguments
 instance_compose () {
+  # Network shared by the bases and db-manager (devkit 0.37+, compose.yaml).
+  sudo docker network inspect databases >/dev/null 2>&1 \
+    || run sudo docker network create databases >/dev/null
   run sudo docker compose --project-directory "$instance_dir" \
     --env-file "$instance_dir/.env" --env-file "$instance_dir/.env.local" \
     -f "$instance_dir/compose.yaml" -f "$instance_dir/compose.$app_env.yaml" "$@"

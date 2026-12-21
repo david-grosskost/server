@@ -92,6 +92,8 @@ Les autres sont supprimées, puis le dépôt est vérifié (`restic check`).
 | `make backup@logs` | journal des dernières sauvegardes et date de la prochaine |
 | `make backup@alert` | met en place l'alerte (adresse Healthchecks.io), voir plus bas ; relancer pour la changer, vide pour la retirer |
 | `make backup@restore INSTANCE=<instance> [SNAPSHOT=<id>]` | remet une instance SuiteCRM dans l'état d'une sauvegarde (par défaut la dernière), voir plus bas |
+| `make instance@forget INSTANCE=<instance>` | oublie une instance arrêtée ou supprimée : ses sauvegardes, son dump, ses copies de secours, voir plus bas |
+| `make sudo@install` | une fois par serveur : permet aux workflows GitHub (`deploy`) de lancer `instance@forget`, et rien d'autre (demande `sudo`) |
 
 ## Restaurer une instance
 
@@ -116,6 +118,59 @@ comment y revenir.
 La restauration remet aussi la **version** de l'instance au moment de la sauvegarde
 (`APP_VERSION` de `.env.local`) : code et base restent cohérents. Le prochain déploiement
 la remettra à jour.
+
+## Oublier une instance
+
+Quand un client part (« Retirer le client », `retire.yml` du devkit), ses données ne
+doivent plus rester dans les sauvegardes. `make instance@forget INSTANCE=<instance>` :
+
+1. **refuse une instance en marche** (un conteneur de son projet Compose tourne) : on
+   n'oublie que les sauvegardes d'une instance arrêtée ou supprimée ;
+2. **sauvegardes** : chaque instantané contient tout `/srv`, toutes les instances
+   ensemble ; aucun ne peut donc être supprimé pour une seule. `restic rewrite`
+   réenregistre chaque instantané qui contient l'instance **sans ses fichiers**
+   (`/srv/suitecrm/<instance>`, ses restaurations mises de côté
+   `<instance>.before-restore-*`, le dump de sa base), puis oublie l'ancien ; `prune`
+   récupère la place. Les autres instances restent dans les instantanés réenregistrés,
+   intactes ; les instantanés sans elle ne changent pas. **Les identifiants des
+   instantanés réenregistrés changent** (ceux d'un résumé de déploiement ancien ne
+   valent plus : `make backup@snapshots` donne les nouveaux) ;
+3. supprime le **dump** de sa base resté dans `data/dumps/` ;
+4. supprime ses **copies de secours** sur chaque serveur de secours (comme
+   `standby@forget`).
+
+Chaque partie se relance sans risque : ce qui est déjà oublié est sauté. Lancée dans un
+terminal, la commande demande de taper le nom de l'instance. Le résumé dit ce qui a été
+oublié. Si le dossier de l'instance existe encore (arrêtée, `MOVED_TO`), elle prévient :
+la prochaine sauvegarde le reprendrait ; le supprimer d'abord (`server.sh retire`).
+
+### Depuis les workflows GitHub : la règle `sudo`
+
+`retire.yml` du devkit lance `instance@forget` par SSH, avec l'utilisateur `deploy`, qui
+n'a pas `sudo`. `make sudo@install` (une fois par serveur, avec l'utilisateur du serveur,
+ex. `ubuntu`) installe `/etc/sudoers.d/srv-instance-forget` :
+
+```
+deploy ALL=(ubuntu) NOPASSWD: /srv/server/.make/scripts/instance/forget.sh
+```
+
+- `deploy` peut lancer **ce script seul**, en tant qu'`ubuntu`, sans mot de passe ;
+  aucune autre commande ;
+- le script prend **un seul argument**, un nom d'instance (minuscules, chiffres,
+  tirets) : ni chemin, ni joker, ni option ; il refuse une instance en marche ;
+- `sudo` vide l'environnement : `deploy` ne peut pas changer les réglages (`.env` du
+  dépôt, lisible par `ubuntu` seul en écriture) ;
+- avant d'écrire la règle, la commande vérifie que `deploy` ne peut modifier ni le
+  script, ni `lib.sh`, ni `.env`, ni aucun dossier sur le chemin, puis fait vérifier le
+  fichier par `visudo`.
+
+```bash
+cd /srv/server && git pull --ff-only && make sudo@install
+sudo -l -U deploy                    # doit lister forget.sh, et rien d'autre de nouveau
+```
+
+Pour la retirer : `sudo rm /etc/sudoers.d/srv-instance-forget`. Sans elle, `retire.yml`
+le dit et donne la commande à lancer à la main sur le serveur.
 
 ## Le mot de passe
 

@@ -194,6 +194,7 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 | `make standby@prepare` | serveur de secours | télécharge l'image de chaque prod reçue (chaque nuit) |
 | `make standby@failover FROM=<serveur> INSTANCE=<instance> [SNAPSHOT=<id>]` | serveur de secours | bascule : l'instance repart ici, son adresse suit |
 | `make instance@stop INSTANCE=<instance>` | serveur revenu, ou de secours au retour | arrête une instance, sans rien supprimer |
+| `make instance@forget INSTANCE=<instance>` | chaque serveur où elle a tourné | client parti : ses sauvegardes, son dump et ses copies de secours oubliés ([sauvegardes](sauvegardes.md#oublier-une-instance)) |
 | `make dns@credentials` | chaque serveur de secours | range la clé OVH de la bascule |
 | `make dns@point NAME=<adresse> [IP=…]` | où l'on veut | fait pointer une adresse vers ce serveur (durée de vie 1 min) |
 

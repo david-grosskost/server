@@ -20,16 +20,29 @@
 # Healthchecks.io (make standby@alert): no signal for two hours, or a
 # failure, sends the alert. An instance that fails does not stop the others.
 #
-# @usage make standby@run [STANDBY_FORCE=1] (STANDBY_FORCE: every instance now)
+# With INSTANCE, that one only, now, whatever its interval (e.g. just after a
+# move): anything that prevents its copy is an error, and Healthchecks.io is
+# not told, as this run says nothing of the other instances.
+#
+# @usage make standby@run [STANDBY_FORCE=1] [INSTANCE=<instance>]
+#   (STANDBY_FORCE: every instance now)
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
+
+only="${INSTANCE:-}"
+if [ -n "$only" ]; then
+  [[ $only =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "standby@run : INSTANCE invalide : « $only »"
+  [ -f "$SUITECRM_DIR/$only/compose.yaml" ] || die "standby@run : pas d'instance $only sur ce serveur ($SUITECRM_DIR/$only)"
+  [ "$(instance_environment "$SUITECRM_DIR/$only")" = prod ] || die "standby@run : $only n'est pas une prod, elle n'est pas copiée"
+  STANDBY_FORCE=1
+fi
 
 umask 002
 mkdir -p "$BACKUP_DUMP_DIR"
 [ -w "$BACKUP_DUMP_DIR" ] \
   || die "standby@run : $BACKUP_DUMP_DIR non modifiable par $(id -un) → make backup@init"
 
-if [ -f "$STANDBY_PING_FILE" ]; then
+if [ -z "$only" ] && [ -f "$STANDBY_PING_FILE" ]; then
   log="$(mktemp)"
   exec > >(tee "$log") 2>&1
   # shellcheck disable=SC2329 # called by the trap
@@ -52,11 +65,18 @@ printf '\n  Copies de secours (%s)\n\n' "$(date '+%F %T')"
 mkdir -p "$STANDBY_STATE_DIR"
 
 failed=0 copied=() hosts=" "
+# Said even when no instance follows this setting. The instances that do are
+# refused one by one below; those with a standby server of their own go on.
+if [ -n "$STANDBY_HOST" ] && standby_is_self "$STANDBY_HOST"; then
+  info "⚠ .env : STANDBY_HOST=$STANDBY_HOST est ce serveur lui-même → make standby@check"
+  [ -n "$only" ] || failed=1
+fi
 for dir in "$SUITECRM_DIR"/*/; do
   dir="${dir%/}"
   [ -f "$dir/compose.yaml" ] || continue
   [ "$(instance_environment "$dir")" = prod ] || continue
   instance="${dir##*/}"
+  [ -z "$only" ] || [ "$instance" = "$only" ] || continue
 
   on="" host="" every=""
   while IFS='=' read -r key value; do
@@ -68,10 +88,12 @@ for dir in "$SUITECRM_DIR"/*/; do
   done < <(standby_settings "$dir")
   if [ "$on" = off ]; then
     info "$instance : pas de copie (STANDBY=off)."
+    [ -z "$only" ] || failed=1
     continue
   fi
-  if [ "$on" != on ] || [ -z "$host" ] || ! [[ $every =~ ^[0-9]+$ ]] || [ "$every" -lt 15 ] || [ $((every % 15)) != 0 ]; then
-    info "⚠ $instance : réglage invalide (STANDBY=$on, STANDBY_HOST=${host:-vide}, STANDBY_EVERY=$every : 15, 30, 60…)"
+  problem="$(standby_problem "$on" "$host" "$every")"
+  if [ -n "$problem" ]; then
+    info "⚠ $instance : $problem"
     failed=1
     continue
   fi
@@ -89,6 +111,7 @@ for dir in "$SUITECRM_DIR"/*/; do
   running="$(docker ps --format '{{.Names}}')"
   if ! grep -qx "$instance-app" <<< "$running"; then
     info "$instance arrêtée sur ce serveur : pas de copie."
+    [ -z "$only" ] || failed=1
     continue
   fi
   if ! grep -qx "$instance-db" <<< "$running"; then
@@ -114,8 +137,9 @@ for dir in "$SUITECRM_DIR"/*/; do
   fi
 done
 
-# Once a day, after 4 a.m.: the old copies go, on every server copied to.
-if [ "$(date +%H)" = 04 ] && [ "$(date +%M)" -lt 15 ] || [ "${STANDBY_MAINTENANCE:-}" = 1 ]; then
+# Once a day, after 4 a.m.: the old copies go, on every server copied to (not
+# with INSTANCE: left to the scheduled run).
+if [ -z "$only" ] && { [ "$(date +%H)" = 04 ] && [ "$(date +%M)" -lt 15 ] || [ "${STANDBY_MAINTENANCE:-}" = 1 ]; }; then
   for host in $hosts; do
     restic_standby_run "$host" forget --prune --group-by host,tags \
       --keep-last "$STANDBY_KEEP_LAST" \

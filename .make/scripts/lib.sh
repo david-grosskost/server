@@ -218,6 +218,37 @@ standby_secrets () {
   printf '%s\n' "$STANDBY_SECRETS_DIR/$1"
 }
 
+# Whether a standby server is this very server: by its name, by an address of
+# this machine, or by the SSH host key recorded for it (make standby@init),
+# which also tells a server behind a translated address. A copy kept here
+# would be lost with the server. False for a name that does not resolve.
+#
+# @param string $1 Standby server
+standby_is_self () {
+  local host="$1" own address key
+  case $host in localhost|"$(hostname)"|"$(hostname -s)"|"$(hostname -f 2>/dev/null)") return 0 ;; esac
+  own=" $(ip -o addr show 2>/dev/null | awk '{ sub("/.*", "", $4); print $4 }' | tr '\n' ' ')"
+  while read -r address _; do
+    case $address in 127.*|::1) return 0 ;; esac
+    [[ $own != *" $address "* ]] || return 0
+  done < <(getent ahosts "$host" 2>/dev/null)
+  key="$(awk '{ print $2; exit }' /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
+  [ -n "$key" ] && grep -qsF "$key" "$STANDBY_SECRETS_DIR/$host/known-hosts"
+}
+
+# Prints what is wrong with the standby settings of an instance, or nothing.
+#
+# @param string $1 STANDBY
+# @param string $2 STANDBY_HOST
+# @param string $3 STANDBY_EVERY
+standby_problem () {
+  if [ "$1" != on ] || ! [[ $2 =~ ^[a-z0-9][a-z0-9.-]*$ ]] || ! [[ $3 =~ ^[0-9]+$ ]] || [ "$3" -lt 15 ] || [ $(($3 % 15)) != 0 ]; then
+    printf 'réglage invalide (STANDBY=%s, STANDBY_HOST=%s, STANDBY_EVERY=%s : 15, 30, 60…)\n' "$1" "${2:-vide}" "$3"
+  elif standby_is_self "$2"; then
+    printf 'STANDBY_HOST=%s est ce serveur lui-même : une copie gardée ici serait perdue avec lui\n' "$2"
+  fi
+}
+
 # Runs restic in Docker on this server's repository on a standby server,
 # over SFTP with the key of make standby@init (SFTP is all it opens).
 #

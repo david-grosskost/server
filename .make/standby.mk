@@ -2,7 +2,7 @@
 
 STANDBY_SCRIPTS := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/scripts
 
-.PHONY: standby@init standby@authorize standby@run standby@snapshots standby@forget standby@schedule standby@logs standby@alert standby@prepare standby@failover
+.PHONY: standby@init standby@authorize standby@run standby@check standby@snapshots standby@forget standby@schedule standby@logs standby@alert standby@prepare standby@failover
 
 standby@init:
 	@$(STANDBY_SCRIPTS)/standby/init.sh
@@ -12,6 +12,9 @@ standby@authorize:
 
 standby@run:
 	@$(STANDBY_SCRIPTS)/standby/run.sh
+
+standby@check:
+	@$(STANDBY_SCRIPTS)/standby/check.sh
 
 standby@snapshots:
 	@$(STANDBY_SCRIPTS)/standby/snapshots.sh

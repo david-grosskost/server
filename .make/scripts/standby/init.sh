@@ -17,6 +17,12 @@ host="${HOST:-$STANDBY_HOST}"
 [ -n "$host" ] \
   || die "standby@init : serveur de secours inconnu → HOST=<serveur>, ou la ligne STANDBY_HOST=<serveur> dans .env (ex. vps-ovh.david-grosskost.fr)"
 dir="$(standby_secrets "$host")"
+refuse_self () {
+  ! standby_is_self "$host" \
+    || die "standby@init : $host est ce serveur lui-même : une copie gardée ici serait perdue avec lui → indiquer un autre serveur"
+}
+# Before anything is generated.
+refuse_self
 key="$dir/ssh-key" known_hosts="$dir/known-hosts" password="$dir/password"
 [[ $STANDBY_NAME =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "standby@init : STANDBY_NAME invalide : $STANDBY_NAME"
 for tool in ssh-keygen ssh-keyscan sftp openssl; do
@@ -45,6 +51,8 @@ else
   mv "$known_hosts.tmp" "$known_hosts"
   info "Empreinte de $host enregistrée : $(ssh-keygen -lf "$known_hosts" | awk '{print $2}')"
 fi
+# Again, now that its host key is known.
+refuse_self
 
 user="standby-$STANDBY_NAME"
 # Opens the SFTP session the copy will use, and leaves at once.

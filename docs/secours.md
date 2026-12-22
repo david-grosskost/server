@@ -38,7 +38,9 @@ garde les secrets de l'instance.
 
 La copie passe tous les quarts d'heure et ne copie que les prods dont c'est le tour. Un
 réglage invalide (ex. `STANDBY_EVERY=20`) arrête la copie de cette prod seulement, avec
-une alerte ; les autres continuent. Un client avec un autre serveur de secours que celui
+une alerte ; les autres continuent. De même pour un `STANDBY_HOST` qui désigne **le
+serveur lui-même** (par son nom, son adresse ou sa clé SSH) : la copie serait perdue avec
+lui, elle est refusée. `make standby@check` vérifie tous ces réglages sans rien copier. Un client avec un autre serveur de secours que celui
 du serveur demande un `make standby@init HOST=<serveur>` de plus (voir « Mise en place »).
 
 Exemple : Cyclo Simon, prod sur le VPS Hostinger, copiée vers le VPS OVH toutes les
@@ -162,7 +164,7 @@ d'origine (« Mise en place » dans l'autre sens, une fois pour toutes).
 1. Sur le serveur d'origine : `make instance@stop INSTANCE=<instance>` (si pas déjà fait).
 2. Sur le serveur de secours, au moment choisi (quelques minutes de coupure) : une copie
    fraîche, puis l'arrêt :
-   `STANDBY_FORCE=1 make standby@run && make instance@stop INSTANCE=<instance>`.
+   `make standby@run INSTANCE=<instance> && make instance@stop INSTANCE=<instance>`.
 3. Sur le serveur d'origine :
    `make standby@failover FROM=<serveur de secours> INSTANCE=<instance>`. L'ancien
    dossier de l'instance y est mis de côté (`<instance>.before-failover-<date>`).
@@ -171,6 +173,20 @@ d'origine (« Mise en place » dans l'autre sens, une fois pour toutes).
 5. Sur le serveur de secours, supprimer les copies qu'il a faites de l'instance pendant
    qu'elle y tournait (elles ne servent plus) :
    `make standby@forget INSTANCE=<instance>`, qui les liste et demande de taper son nom.
+
+## Juste après un déménagement
+
+Une prod qui vient d'arriver sur un serveur (« Déménager ») n'y a pas encore de copie de
+secours. Sans attendre le prochain passage, sur son **nouveau** serveur :
+
+```bash
+cd /srv/server && make standby@check && make standby@run INSTANCE=cyclo-simon
+```
+
+Seule cette instance est copiée, tout de suite. La commande échoue si elle ne peut pas
+l'être (arrêtée, `STANDBY=off`, réglage invalide). Healthchecks.io n'est pas prévenu : ce
+passage ne dit rien des autres prods. Éviter les minutes 0, 15, 30 et 45, où passe la copie
+programmée : les deux écriraient en même temps le dump de la même base.
 
 ## L'image téléchargée d'avance
 
@@ -185,7 +201,8 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 |---|---|---|
 | `make standby@init [HOST=<serveur>]` | serveur qui envoie | clé, mot de passe, empreinte, puis dépôt de copies, pour `STANDBY_HOST` ou `HOST` |
 | `make standby@authorize FROM=<serveur>` | serveur de secours | autorise un serveur qui envoie, garde son mot de passe |
-| `make standby@run` | serveur qui envoie | les copies dont c'est le tour ; `STANDBY_FORCE=1` : toutes, maintenant |
+| `make standby@run` | serveur qui envoie | les copies dont c'est le tour ; `STANDBY_FORCE=1` : toutes, maintenant ; `INSTANCE=<instance>` : celle-là seulement, maintenant |
+| `make standby@check` | serveur qui envoie | vérifie les réglages de chaque prod, et que le serveur de secours n'est pas ce serveur ; ne copie rien |
 | `make standby@schedule` | chaque serveur | copie tous les quarts d'heure (s'il envoie), image chaque nuit (s'il reçoit) |
 | `make standby@snapshots [HOST=<serveur>]` | serveur qui envoie | les copies présentes sur chaque serveur de secours, et leur taille |
 | `make standby@forget INSTANCE=<instance> [HOST=<serveur>]` | serveur qui envoie | supprime les copies d'une instance qui ne tourne plus ici (après un retour de bascule, un client parti) |
@@ -201,6 +218,7 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 ## Vérifier que tout va bien
 
 ```bash
+make standby@check       # réglages valides, serveur de secours différent et préparé ?
 make standby@logs        # la dernière copie a-t-elle réussi ? quand est la prochaine ?
                          # et sur healthchecks.io : le contrôle srv-standby-… est-il vert ?
 make standby@snapshots   # une copie par heure (ou selon STANDBY_EVERY) pour chaque prod ?

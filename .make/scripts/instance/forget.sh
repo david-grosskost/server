@@ -105,7 +105,7 @@ for host in "${hosts[@]}"; do
     failed=1
     continue
   fi
-  copies="$(grep -o '"short_id"' <<< "$json" | wc -l)"
+  copies="$({ grep -o '"short_id"' <<< "$json" || true; } | wc -l)"
   if [ "$copies" = 0 ]; then
     done_lines+=("copies de secours sur $host : aucune")
   elif restic_standby_run "$host" forget --retry-lock 30m --tag "standby,$INSTANCE" --unsafe-allow-remove-all --prune; then

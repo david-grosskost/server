@@ -34,7 +34,8 @@ export MONITORING_SMTP_NETWORK="${MONITORING_SMTP_NETWORK:-$FIREWALL_NETWORK}"
 MONITORING_SECRETS_DIR="${MONITORING_SECRETS_DIR:-secrets/monitoring}"
 # Identities of the other servers, on the center: <server> (its password).
 MONITORING_AGENTS_DIR="$MONITORING_SECRETS_DIR/agents"
-# systemd units: <unit>-collect (every minute), <unit>-witness (center).
+# systemd units: <unit>-collect and <unit>-backups (every minute),
+# <unit>-witness (center).
 MONITORING_UNIT="srv-monitoring"
 # External witness (make monitoring@alert): its Healthchecks.io ping URL.
 MONITORING_PING_FILE="secrets/healthcheck-monitoring"
@@ -101,7 +102,7 @@ ask_secret () {
 # containers mount: Docker would create a directory in place of a missing one.
 prepare_monitoring_directories () {
   local file
-  mkdir -p "$MONITORING_DATA_DIR"/{state,alloy}
+  mkdir -p "$MONITORING_DATA_DIR"/{state,alloy,backups}
   ( umask 077 && mkdir -p "$MONITORING_AGENTS_DIR" )
   [ "$MONITORING_ROLE" = center ] || return 0
   mkdir -p "$MONITORING_DATA_DIR"/{generated,prometheus,loki,grafana}

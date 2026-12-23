@@ -28,7 +28,8 @@ prometheus.exporter.unix "server" {
 	}
 
 	// Written every minute by make monitoring@collect: the containers (with
-	// their labels) and the size of the data. Not cAdvisor, which Alloy embeds:
+	// their labels) and the size of the data; by make monitoring@backups: the
+	// backups and the standby copies. Not cAdvisor, which Alloy embeds:
 	// since Docker 29 it needs the socket of containerd, which gives every right
 	// on the server.
 	textfile {
@@ -48,7 +49,7 @@ prometheus.relabel "server" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable)_bytes|node_filesystem_(size|free|avail)_bytes|node_vmstat_oom_kill|node_textfile_mtime_seconds|server_container_.+|monitoring_.+"
+		regex         = "node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable)_bytes|node_filesystem_(size|free|avail)_bytes|node_vmstat_oom_kill|node_textfile_mtime_seconds|server_container_.+|server_(backup|standby)_.+|monitoring_.+"
 		action        = "keep"
 	}
 

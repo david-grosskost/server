@@ -24,6 +24,9 @@
 # move): anything that prevents its copy is an error, and Healthchecks.io is
 # not told, as this run says nothing of the other instances.
 #
+# On a server with the monitoring, each copy tried leaves its date and result
+# for the Suite Manager (leave_mark, data/backup-marks).
+#
 # @usage make standby@run [STANDBY_FORCE=1] [INSTANCE=<instance>]
 #   (STANDBY_FORCE: every instance now)
 set -euo pipefail
@@ -42,25 +45,30 @@ mkdir -p "$BACKUP_DUMP_DIR"
 [ -w "$BACKUP_DUMP_DIR" ] \
   || die "standby@run : $BACKUP_DUMP_DIR non modifiable par $(id -un) → make backup@init"
 
+# At the end, whatever it is: the copy that was interrupted, if any, and the
+# signal to Healthchecks.io with the end of the log.
+started="$(date +%s)" log="" copying=""
+# shellcheck disable=SC2329 # called by the trap
+on_exit () {
+  local status=$1
+  [ -z "$copying" ] || leave_mark standby "$copying" "$(date +%s) 1"
+  [ -n "$log" ] || return 0
+  if [ "$status" = 0 ]; then
+    healthcheck_ping "$STANDBY_PING_FILE" "" "$(tail -n 5 "$log")"
+  else
+    healthcheck_ping "$STANDBY_PING_FILE" /fail "Échec (code $status) :
+$(tail -n 30 "$log")"
+  fi
+  rm -f "$log"
+}
+trap 'on_exit $?' EXIT
+
 if [ -z "$only" ] && [ -f "$STANDBY_PING_FILE" ]; then
   log="$(mktemp)"
   exec > >(tee "$log") 2>&1
-  # shellcheck disable=SC2329 # called by the trap
-  on_exit () {
-    local status=$1
-    if [ "$status" = 0 ]; then
-      healthcheck_ping "$STANDBY_PING_FILE" "" "$(tail -n 5 "$log")"
-    else
-      healthcheck_ping "$STANDBY_PING_FILE" /fail "Échec (code $status) :
-$(tail -n 30 "$log")"
-    fi
-    rm -f "$log"
-  }
-  trap 'on_exit $?' EXIT
   healthcheck_ping "$STANDBY_PING_FILE" /start ""
 fi
 
-started="$(date +%s)"
 printf '\n  Copies de secours (%s)\n\n' "$(date '+%F %T')"
 mkdir -p "$STANDBY_STATE_DIR"
 
@@ -116,9 +124,11 @@ for dir in "$SUITECRM_DIR"/*/; do
   fi
   if ! grep -qx "$instance-db" <<< "$running"; then
     info "⚠ $instance : base $instance-db arrêtée, copie impossible."
+    leave_mark standby "$instance" "$(date +%s) 1"
     failed=1
     continue
   fi
+  copying="$instance"
   dump_database "$instance-db"
   paths=("$dir" "$PWD/$BACKUP_DUMP_DIR/$instance-db.sql.gz")
   info "$instance → $host (toutes les $every min)"
@@ -129,12 +139,15 @@ for dir in "$SUITECRM_DIR"/*/; do
       --exclude "$BACKUP_SOURCE/**/data/app/public/legacy/cache/*" \
       --exclude-caches; then
     printf '%s\n' "$started" > "$state"
+    leave_mark standby "$instance" "$(date +%s) 0"
     copied+=("$instance")
     hosts+="$host "
   else
     info "⚠ $instance : copie vers $host en échec."
+    leave_mark standby "$instance" "$(date +%s) 1"
     failed=1
   fi
+  copying=""
 done
 
 # Once a day, after 4 a.m.: the old copies go, on every server copied to (not
@@ -146,6 +159,7 @@ if [ -z "$only" ] && { [ "$(date +%H)" = 04 ] && [ "$(date +%M)" -lt 15 ] || [ "
       --keep-hourly "$STANDBY_KEEP_HOURLY" \
       --keep-daily "$STANDBY_KEEP_DAILY" || failed=1
   done
+  leave_mark standby _changed
 fi
 
 if [ "${#copied[@]}" = 0 ]; then

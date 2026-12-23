@@ -3,7 +3,8 @@
 Administration du serveur qui héberge les projets (`/srv`), à part du code des projets eux-mêmes.
 Pour l'instant : les **sauvegardes** de tout `/srv`, chaque nuit, avec
 [restic](https://restic.net/), et le **pare-feu SMTP** : seules les instances de prod
-peuvent envoyer des e-mails vers l'extérieur.
+peuvent envoyer des e-mails vers l'extérieur. En option, la **surveillance** des serveurs et
+des sites (Grafana), avec ses alertes.
 
 | Dossier du serveur | Contenu |
 |---|---|
@@ -46,6 +47,7 @@ Chaque serveur a ses réglages dans `/srv/server/.env`, créé depuis `.env.exam
 |---|---|---|
 | `BACKUP_ENVIRONMENTS` | `prod` | environnements des instances SuiteCRM sauvegardées (`prod`, `prod demo`, `all`), voir [Sauvegardes](docs/sauvegardes.md#quelles-instances) |
 | `STANDBY_HOST` | vide | serveur de secours qui reçoit les copies des prods (ex. `vps-ovh.david-grosskost.fr`) ; `STANDBY_EVERY` (minutes, `60` par défaut) et `STANDBY` (`on`, `off`) aussi, chaque client pouvant les changer dans le `.env` de son dépôt : voir [Copie de secours](docs/secours.md) |
+| `MONITORING_ROLE` | vide | surveillance : `center` (Grafana, un seul serveur) ou `agent` (les autres) ; les autres réglages `MONITORING_…` sont demandés par `make monitoring@install` : voir [Surveillance](docs/surveillance.md) |
 
 ## Documentation
 
@@ -55,6 +57,7 @@ Chaque serveur a ses réglages dans `/srv/server/.env`, créé depuis `.env.exam
 | [Copie de secours](docs/secours.md) | copie régulière des prods vers un autre serveur, réglages par client, bascule et retour, clé OVH, commandes |
 | [Pare-feu SMTP](docs/pare-feu.md) | e-mails sortants réservés à la prod, commandes, vérifications |
 | [Images Docker](docs/docker.md) | nettoyage hebdomadaire : ce qui est gardé, commandes |
+| [Surveillance](docs/surveillance.md) | Grafana, mesures, journaux et alertes des serveurs et des sites : installation, commandes, dépannage |
 | [Reconstruire le serveur](docs/reconstruire-le-serveur.md) | remonter un VPS neuf : système, SSH, Docker, pare-feu, GitHub, DNS, puis `/srv` |
 
 ## Développement

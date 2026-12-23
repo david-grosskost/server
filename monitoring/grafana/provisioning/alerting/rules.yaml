@@ -1,0 +1,409 @@
+# The alerts: thresholds, texts, and what to do. What they compare is computed
+# in monitoring/prometheus/rules.yml.
+#
+# Labels: severity (critical, warning) and rule (a name that never changes),
+# read by the Suite Manager, besides server, client and environment. A
+# missing measure is not an alert (noDataState OK): « Serveur muet » covers a
+# silent server, and the external witness covers the center. "for" counts
+# from the first evaluation; a silent server is seen after 3 minutes already,
+# hence 5 in all.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: surveillance
+    folder: Surveillance
+    interval: 1m
+    rules:
+      - uid: site-down
+        title: 'Site injoignable'
+        condition: C
+        for: 3m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: critical
+          rule: site-down
+        annotations:
+          summary: '{{ $labels.site }} ne répond plus'
+          description: 'ouvrir https://{{ $labels.site }}, puis lire les journaux de l''application dans Grafana (tableau Journaux). Conteneur arrêté : se connecter à {{ $labels.server }} et le relancer.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:site_up unless on (server) (monitoring:server_up == 0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+      - uid: server-silent
+        title: 'Serveur muet'
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: critical
+          rule: server-silent
+        annotations:
+          summary: '{{ $labels.server }} n''envoie plus de mesures'
+          description: 'se connecter au serveur. S''il répond, lancer make monitoring@status dans /srv/server ; sinon, le redémarrer depuis l''espace client de l''hébergeur. Ses sites ne sont plus testés pendant ce temps.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:server_up'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+      - uid: disk-warning
+        title: 'Disque bientôt plein'
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: disk-warning
+        annotations:
+          summary: 'Disque de {{ $labels.server }} rempli à {{ with $values.A.Value }}{{ humanizePercentage . }}{{ end }}'
+          description: 'lancer make docker@prune dans /srv/server, puis chercher ce qui grossit (sudo du -xh -d 2 /srv | sort -h | tail).'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:server_disk:ratio'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.8] }
+      - uid: disk-critical
+        title: 'Disque presque plein'
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: critical
+          rule: disk-critical
+        annotations:
+          summary: 'Disque de {{ $labels.server }} rempli à {{ with $values.A.Value }}{{ humanizePercentage . }}{{ end }}'
+          description: 'libérer de la place tout de suite, avant que les bases de données ne s''arrêtent : make docker@prune dans /srv/server.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:server_disk:ratio'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+      - uid: memory
+        title: 'Mémoire presque pleine'
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: memory
+        annotations:
+          summary: 'Mémoire de {{ $labels.server }} utilisée à {{ with $values.A.Value }}{{ humanizePercentage . }}{{ end }}'
+          description: 'ouvrir le tableau Un serveur dans Grafana, repérer le conteneur qui grossit, et le redémarrer.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:server_memory:ratio'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+      - uid: cpu
+        title: 'Processeur surchargé'
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: cpu
+        annotations:
+          summary: 'Processeur de {{ $labels.server }} utilisé à {{ with $values.A.Value }}{{ humanizePercentage . }}{{ end }}'
+          description: 'ouvrir le tableau Un serveur dans Grafana et repérer le conteneur qui travaille trop.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:server_cpu:ratio'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+      - uid: restarts-prod
+        title: 'Conteneur qui redémarre en boucle (prod)'
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: critical
+          rule: restarts
+        annotations:
+          summary: '{{ $labels.container }} redémarre en boucle sur {{ $labels.server }}'
+          description: 'lire son journal dans Grafana (tableau Journaux, conteneur {{ $labels.container }}) : l''erreur est dans les dernières lignes avant l''arrêt.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:container_restarts:15m{environment="prod"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [2.9] }
+      - uid: restarts-other
+        title: 'Conteneur qui redémarre en boucle (hors prod)'
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: restarts
+        annotations:
+          summary: '{{ $labels.container }} redémarre en boucle sur {{ $labels.server }}'
+          description: 'lire son journal dans Grafana (tableau Journaux, conteneur {{ $labels.container }}) : l''erreur est dans les dernières lignes avant l''arrêt.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:container_restarts:15m{environment!="prod"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [2.9] }
+      - uid: oom-prod
+        title: 'Conteneur tué faute de mémoire (prod)'
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: critical
+          rule: oom
+        annotations:
+          summary: '{{ $labels.container }} a manqué de mémoire sur {{ $labels.server }}'
+          description: 'si cela se répète, augmenter la limite de mémoire de ce conteneur (APP_MEMORY_LIMIT, CRON_MEMORY_LIMIT ou DB_MEMORY_LIMIT dans le .env.local de l''instance), puis le redémarrer.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:container_oom_kills:15m{environment="prod"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: oom-other
+        title: 'Conteneur tué faute de mémoire (hors prod)'
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: oom
+        annotations:
+          summary: '{{ $labels.container }} a manqué de mémoire sur {{ $labels.server }}'
+          description: 'si cela se répète, augmenter la limite de mémoire de ce conteneur (APP_MEMORY_LIMIT, CRON_MEMORY_LIMIT ou DB_MEMORY_LIMIT dans le .env.local de l''instance), puis le redémarrer.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:container_oom_kills:15m{environment!="prod"}'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+      - uid: certificate
+        title: 'Certificat bientôt expiré'
+        condition: C
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: certificate
+        annotations:
+          summary: 'Le certificat de {{ $labels.site }} expire dans {{ with $values.A.Value }}{{ printf "%.0f" . }}{{ else }}0{{ end }} jours'
+          description: 'il se renouvelle seul 30 jours avant la fin : lire les erreurs de Traefik (make app@logs dans /srv/reverse-proxy) sur {{ $labels.server }}.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:site_certificate:days'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [14] }
+      - uid: log-errors
+        title: 'Beaucoup d''erreurs dans les journaux'
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: log-errors
+        annotations:
+          summary: '{{ with $values.A.Value }}{{ printf "%.0f" . }}{{ else }}0{{ end }} erreurs en 10 minutes dans les journaux de {{ $labels.client }}'
+          description: 'ouvrir le tableau Journaux dans Grafana, client {{ $labels.client }}, et chercher l''erreur qui se répète.'
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              queryType: instant
+              expr: 'sum by (server, client, environment) (count_over_time({environment="prod"} |~ `PHP (Fatal|Parse) error|Uncaught|CRITICAL|EMERGENCY|\[(error|crit|alert|emerg)\]|\bERROR\b|" 50[0-9] ` [10m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [50] }
+      - uid: data-size
+        title: 'Données de surveillance trop volumineuses'
+        condition: C
+        for: 1h
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: data-size
+        annotations:
+          summary: 'La surveillance occupe {{ with $values.A.Value }}{{ printf "%.1f" . }}{{ else }}0{{ end }} Go ({{ $labels.store }}) sur {{ $labels.server }}'
+          description: 'repérer dans le tableau Journaux le conteneur le plus bavard, ou baisser retention_period dans monitoring/loki/loki.yml.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring_data_bytes / 1e9'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [6] }
+      - uid: test
+        title: 'Fausse alerte'
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: critical
+          rule: test
+        annotations:
+          summary: 'Essai de la surveillance depuis {{ $labels.server }}'
+          description: 'rien, c''est un essai (make monitoring@test).'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring_test_alert'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

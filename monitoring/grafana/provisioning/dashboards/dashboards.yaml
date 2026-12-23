@@ -1,0 +1,11 @@
+# The dashboards are the files of monitoring/grafana/dashboards/: change them
+# there, what is changed in Grafana is not kept.
+apiVersion: 1
+providers:
+  - name: surveillance
+    folder: Surveillance
+    type: file
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/monitoring/dashboards

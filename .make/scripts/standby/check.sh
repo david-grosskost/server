@@ -40,11 +40,7 @@ for dir in "$SUITECRM_DIR"/*/; do
     continue
   fi
   problem="$(standby_problem "$on" "$host" "$every")"
-  if [ -z "$problem" ]; then
-    for file in ssh-key known-hosts password; do
-      [ -f "$STANDBY_SECRETS_DIR/$host/$file" ] || problem="$host pas encore préparé → make standby@init HOST=$host"
-    done
-  fi
+  [ -n "$problem" ] || problem="$(standby_unprepared "$host")"
   if [ -n "$problem" ]; then
     info "✘ $instance : $problem"
     failed=1

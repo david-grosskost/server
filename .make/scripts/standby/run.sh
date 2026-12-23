@@ -13,8 +13,13 @@
 # files and the caches are left out, as in the nightly backup.
 #
 # Kept, per instance: the last STANDBY_KEEP_LAST copies, then one per hour
-# (STANDBY_KEEP_HOURLY), then one per day (STANDBY_KEEP_DAILY); the old ones
-# are removed by the first run after 4 a.m. only (pruning over SFTP is slow).
+# (STANDBY_KEEP_HOURLY), then one per day (STANDBY_KEEP_DAILY). The old ones
+# are removed once a day, by the first run from 4 a.m. (pruning over SFTP is
+# slow), on every standby server in use (data/standby/<server>.pruned).
+# STANDBY_MAINTENANCE=1: now. See them first: make standby@prune-preview.
+#
+# One run at a time: during a long one, the scheduled run does nothing (nor
+# does systemd start it twice), and one asked for by hand waits.
 #
 # Run every 15 minutes by the systemd timer (make standby@schedule). Signals
 # Healthchecks.io (make standby@alert): no signal for two hours, or a
@@ -27,8 +32,8 @@
 # On a server with the monitoring, each copy tried leaves its date and result
 # for the Suite Manager (leave_mark, data/backup-marks).
 #
-# @usage make standby@run [STANDBY_FORCE=1] [INSTANCE=<instance>]
-#   (STANDBY_FORCE: every instance now)
+# @usage make standby@run [STANDBY_FORCE=1] [STANDBY_MAINTENANCE=1] [INSTANCE=<instance>]
+#   (STANDBY_FORCE: every instance now; STANDBY_MAINTENANCE: prune now)
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 
@@ -44,6 +49,22 @@ umask 002
 mkdir -p "$BACKUP_DUMP_DIR"
 [ -w "$BACKUP_DUMP_DIR" ] \
   || die "standby@run : $BACKUP_DUMP_DIR non modifiable par $(id -un) → make backup@init"
+
+# Two runs would write the same dumps, and a pruning locks the repository:
+# the copies of the other run would fail. Held until this run ends. Without
+# flock (Git Bash), nothing is checked.
+mkdir -p "$STANDBY_STATE_DIR"
+if command -v flock >/dev/null; then
+  exec 9>> "$STANDBY_STATE_DIR/lock"
+  if ! flock -n 9; then
+    if [ "${STANDBY_FORCE:-}" != 1 ] && [ "${STANDBY_MAINTENANCE:-}" != 1 ]; then
+      info "Un autre passage est en cours : rien à faire, le suivant reprendra."
+      exit 0
+    fi
+    info "Un autre passage est en cours : attente de sa fin…"
+    flock 9
+  fi
+fi
 
 # At the end, whatever it is: the copy that was interrupted, if any, and the
 # signal to Healthchecks.io with the end of the log.
@@ -70,9 +91,8 @@ if [ -z "$only" ] && [ -f "$STANDBY_PING_FILE" ]; then
 fi
 
 printf '\n  Copies de secours (%s)\n\n' "$(date '+%F %T')"
-mkdir -p "$STANDBY_STATE_DIR"
 
-failed=0 copied=() hosts=" "
+failed=0 copied=()
 # Said even when no instance follows this setting. The instances that do are
 # refused one by one below; those with a standby server of their own go on.
 if [ -n "$STANDBY_HOST" ] && standby_is_self "$STANDBY_HOST"; then
@@ -100,6 +120,7 @@ for dir in "$SUITECRM_DIR"/*/; do
     continue
   fi
   problem="$(standby_problem "$on" "$host" "$every")"
+  [ -n "$problem" ] || problem="$(standby_unprepared "$host")"
   if [ -n "$problem" ]; then
     info "⚠ $instance : $problem"
     failed=1
@@ -132,7 +153,7 @@ for dir in "$SUITECRM_DIR"/*/; do
   dump_database "$instance-db"
   paths=("$dir" "$PWD/$BACKUP_DUMP_DIR/$instance-db.sql.gz")
   info "$instance → $host (toutes les $every min)"
-  if restic_standby_run "$host" backup "${paths[@]}" \
+  if restic_standby_unlocked "$host" backup "${paths[@]}" \
       --tag standby --tag "$instance" \
       --exclude "$BACKUP_SOURCE/**/data/db/*" \
       --exclude "$BACKUP_SOURCE/**/data/app/cache/*" \
@@ -141,7 +162,6 @@ for dir in "$SUITECRM_DIR"/*/; do
     printf '%s\n' "$started" > "$state"
     leave_mark standby "$instance" "$(date +%s) 0"
     copied+=("$instance")
-    hosts+="$host "
   else
     info "⚠ $instance : copie vers $host en échec."
     leave_mark standby "$instance" "$(date +%s) 1"
@@ -150,16 +170,30 @@ for dir in "$SUITECRM_DIR"/*/; do
   copying=""
 done
 
-# Once a day, after 4 a.m.: the old copies go, on every server copied to (not
-# with INSTANCE: left to the scheduled run).
-if [ -z "$only" ] && { [ "$(date +%H)" = 04 ] && [ "$(date +%M)" -lt 15 ] || [ "${STANDBY_MAINTENANCE:-}" = 1 ]; }; then
-  for host in $hosts; do
-    restic_standby_run "$host" forget --prune --group-by host,tags \
-      --keep-last "$STANDBY_KEEP_LAST" \
-      --keep-hourly "$STANDBY_KEEP_HOURLY" \
-      --keep-daily "$STANDBY_KEEP_DAILY" || failed=1
+# Once a day, from 4 a.m., whether anything was copied or not: the old copies
+# go, on every standby server in use. Missed (server off) or failed, it is
+# done by the next run. Not with INSTANCE: left to the scheduled run.
+if [ -z "$only" ]; then
+  day="$(date +%F)"
+  due="$(date -d "$day 04:00" +%s)"
+  [ "$started" -ge "$due" ] || due="$(date -d "$day 04:00 yesterday" +%s)"
+  mapfile -t hosts < <(standby_hosts)
+  pruned=0
+  for host in "${hosts[@]}"; do
+    state="$STANDBY_STATE_DIR/$host.pruned"
+    if [ "${STANDBY_MAINTENANCE:-}" != 1 ] && [ -f "$state" ] && [ "$(cat "$state")" -ge "$due" ]; then
+      continue
+    fi
+    info "Ménage des vieilles copies sur $host"
+    pruned=1
+    if standby_prune "$host"; then
+      printf '%s\n' "$started" > "$state"
+    else
+      info "⚠ Ménage sur $host en échec : nouvel essai au prochain passage."
+      failed=1
+    fi
   done
-  leave_mark standby _changed
+  [ "$pruned" = 0 ] || leave_mark standby _changed
 fi
 
 if [ "${#copied[@]}" = 0 ]; then

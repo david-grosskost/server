@@ -228,6 +228,7 @@ alerting () { grafana_api GET '/api/alertmanager/grafana/api/v2/alerts?active=tr
 not () { ! "$@"; }
 
 expect "Grafana répond" grafana_api GET /api/health
+expect "Grafana : seuls les modules de Prometheus et de Loki tournent" test "$(docker exec $P-grafana ps -o args | grep -c '/gpx_')" = 2
 expect "mesures du centre" measured 'monitoring:server_up{server="centre.smoke.test"} == 1'
 expect "mesures de l'agent, par HTTPS avec son identifiant" measured 'monitoring:server_up{server="agent.smoke.test"} == 1'
 expect "processeur et mémoire des serveurs" measured 'count(monitoring:server_cpu:ratio and on (server) monitoring:server_memory:ratio) == 2'
@@ -239,7 +240,8 @@ expect "état des conteneurs" measured 'server_container_restarts_total{containe
 if [ "$linux" = 1 ]; then
   expect "disque des serveurs" measured 'count(monitoring:server_disk:ratio > 0) == 2'
   expect "mémoire et processeur des conteneurs" measured "server_container_memory_bytes{container=\"$P-grafana\"} > 1e7 and on (container) monitoring:container_cpu:cores > 0"
-  expect "limite de mémoire des conteneurs" measured "server_container_memory_limit_bytes{container=\"$P-grafana\"} == 471859200"
+  expect "limite de mémoire des conteneurs" measured "server_container_memory_limit_bytes{container=\"$P-grafana\"} == 838860800"
+  expect "mémoire des conteneurs, comparée à leur limite" measured "monitoring:container_memory:ratio{container=\"$P-grafana\"} > 0.05 < 1"
 fi
 expect "journaux du centre" logged '{server="centre.smoke.test",client="smoke-acme",environment="prod"} |= "bonjour"'
 expect "journaux de l'agent" logged '{server="agent.smoke.test",container="smoke-beta-app"} |= "bonjour"'

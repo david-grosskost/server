@@ -5,7 +5,7 @@
 # (.make/scripts/monitoring/lib.sh). See docs/surveillance.md.
 name: ${MONITORING_PROJECT}
 
-# Memory: 200 MB at most in all on a server that is not the center.
+# Memory: 290 MB at most in all on a server that is not the center.
 # Every container runs as the user of /srv/server (its data and secrets are
 # that user's), with no right of its own.
 x-container: &container
@@ -39,11 +39,11 @@ services:
     <<: *container
     container_name: ${MONITORING_PROJECT}-alloy
     image: grafana/alloy:v1.23.0
-    mem_limit: 160m
+    mem_limit: 250m
     depends_on:
       - socket-proxy
     environment:
-      GOMEMLIMIT: 135MiB
+      GOMEMLIMIT: 200MiB
       MONITORING_SERVER: ${MONITORING_SERVER}
       MONITORING_PUSH_HOST: ${MONITORING_PUSH_HOST}
     command:

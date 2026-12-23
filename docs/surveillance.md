@@ -41,6 +41,28 @@ flowchart LR
 | Ce qui tourne à part, chaque minute | `srv-monitoring-backups` : liste des sauvegardes et des copies de secours |
 | Ce qui tourne toutes les 5 minutes | `srv-monitoring-witness` : signal au témoin (centre) |
 
+## La mémoire
+
+Limites de chaque conteneur (`mem_limit`) : **1,9 Go au plus en tout sur le centre, 290 Mo sur
+un agent**.
+
+| Conteneur | Limite | `GOMEMLIMIT` |
+|---|---|---|
+| Grafana | 800 Mo | 640 Mo |
+| Prometheus | 400 Mo | 320 Mo |
+| Alloy, sur le centre | 350 Mo | 280 Mo |
+| Alloy, sur un agent | 250 Mo | 200 Mo |
+| Loki | 280 Mo | 240 Mo |
+| Porte vers Docker (`socket-proxy`) | 40 Mo | |
+
+- `GOMEMLIMIT` : au-delà, le programme fait le ménage dans sa mémoire plus souvent. Il reste
+  sous la limite, car il ne compte ni les fichiers chargés, ni les modules de Grafana.
+- Grafana 13 lance un programme par source de données fournie avec lui, utilisée ou non : 15 au
+  démarrage. `GF_PLUGINS_DISABLE_PLUGINS` écarte les 13 inutiles ici ; seuls Prometheus et Loki
+  restent. À l'essai, 213 Mo au lieu de 547 après le démarrage. Pour ajouter une source de
+  données d'un autre type, la retirer de cette liste. Une nouvelle version de Grafana peut en
+  apporter d'autres : `make monitoring@smoke` le dit.
+
 ## Installation
 
 Dans cet ordre. Tout se relance sans risque : Entrée garde chaque valeur en place.
@@ -116,6 +138,7 @@ Un message au début, un rappel par jour, un message quand c'est rétabli. Seuil
 | Mémoire | plus de 90 % pendant 10 minutes | attention |
 | Processeur | plus de 90 % pendant 15 minutes | attention |
 | Conteneur qui redémarre en boucle | 3 redémarrages en 15 minutes | critique en prod, attention ailleurs |
+| Conteneur proche de sa limite de mémoire | plus de 90 % de sa limite pendant 10 minutes | attention |
 | Conteneur tué faute de mémoire | dès que c'est vu | critique en prod, attention ailleurs |
 | Certificat | moins de 14 jours | attention |
 | Erreurs dans les journaux d'une prod | plus de 50 en 10 minutes | attention |
@@ -126,6 +149,9 @@ Un message au début, un rappel par jour, un message quand c'est rétabli. Seuil
   de ce site ne veut alors rien dire.
 - Loki n'a pas de limite de taille sur un disque : le débit des journaux est limité à l'entrée
   (50 lignes par seconde et par conteneur), et la dernière alerte surveille le reste.
+- La mémoire d'un conteneur est comptée comme par `docker stats` : une partie des fichiers
+  qu'il relit souvent y figure, alors que le noyau peut la reprendre. Un conteneur sans limite
+  n'a pas cette alerte.
 - Chaque destinataire est facultatif. Sans e-mail ni Suite Manager, Grafana montre quand même
   les alertes.
 

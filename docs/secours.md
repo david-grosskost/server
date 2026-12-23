@@ -24,11 +24,24 @@ ménage se fait au premier passage après 4 h).
 
 ## Réglages : le serveur, puis chaque client
 
-Les réglages du serveur (`/srv/server/.env`) valent pour toutes ses prods. Chaque client
-peut les changer dans le `.env` de **son dépôt** (`suitecrm-client-<client>`), à côté de
-`APP_SLUG` : relus en pull request, ils arrivent sur le serveur au déploiement suivant
-(le `.env` est recopié dans `/srv/suitecrm/<instance>/`). Jamais dans `.env.local`, qui
-garde les secrets de l'instance.
+Les réglages du serveur (`/srv/server/.env`) valent pour toutes ses prods. La fréquence
+d'un client, ou l'absence de copie, se choisit dans le **Suite Manager** : fiche du client,
+onglet « Sauvegardes », « Réglage de la copie de secours ». Elle agit au déploiement suivant
+de sa prod.
+
+Du plus fort au plus faible :
+
+1. **Le Suite Manager** : la variable `STANDBY_SETTING` de l'environnement GitHub
+   `production` du dépôt client. Le déploiement (devkit v0.48.0 ou plus récent) l'ajoute à la
+   fin du `.env` de l'instance. Absente ou `default` (« Réglage du serveur »), elle ne change
+   rien.
+2. **Le `.env` du dépôt client** (`suitecrm-client-<client>`), à côté de `APP_SLUG`, recopié
+   dans `/srv/suitecrm/<instance>/` à chaque déploiement. C'est là que se change
+   `STANDBY_HOST` pour un seul client. Jamais dans `.env.local`, qui garde les secrets de
+   l'instance.
+3. **Le serveur** : `/srv/server/.env`.
+
+Ne pas modifier le `.env` de l'instance sur le serveur : le déploiement suivant l'écrase.
 
 | Réglage | Défaut | Rôle |
 |---|---|---|
@@ -44,8 +57,8 @@ lui, elle est refusée. `make standby@check` vérifie tous ces réglages sans ri
 du serveur demande un `make standby@init HOST=<serveur>` de plus (voir « Mise en place »).
 
 Exemple : Cyclo Simon, prod sur le VPS Hostinger, copiée vers le VPS OVH toutes les
-heures (réglages du serveur) ; un client qui saisit beaucoup aurait `STANDBY_EVERY=15`
-dans le `.env` de son dépôt.
+heures (réglages du serveur) ; pour un client qui saisit beaucoup, choisir « Tous les
+quarts d'heure » dans le Suite Manager.
 
 ## Ce qui est en place sur chaque serveur
 

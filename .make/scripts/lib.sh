@@ -87,7 +87,8 @@ STANDBY_KEEP_DAILY="${STANDBY_KEEP_DAILY:-7}"
 # to the project: the SSH key that opens it (SFTP only), its host key, and
 # the password of the repository (also given to it, for the failover).
 STANDBY_SECRETS_DIR="${STANDBY_SECRETS_DIR:-secrets/standby}"
-# When each instance was last copied (make standby@run decides what is due).
+# When each instance was last copied, and the copies of each standby server
+# last pruned (make standby@run decides what is due).
 STANDBY_STATE_DIR="${STANDBY_STATE_DIR:-data/standby}"
 # Alert of the copies (make standby@alert): its Healthchecks.io ping URL.
 STANDBY_PING_FILE="${STANDBY_PING_FILE:-secrets/healthcheck-standby}"
@@ -280,6 +281,41 @@ standby_problem () {
   fi
 }
 
+# Prints what make standby@init has left to do for a standby server, or
+# nothing when it is ready.
+#
+# @param string $1 Standby server
+standby_unprepared () {
+  local file
+  for file in ssh-key known-hosts password; do
+    [ -f "$STANDBY_SECRETS_DIR/$1/$file" ] && continue
+    printf '%s pas encore préparé → make standby@init HOST=%s\n' "$1" "$1"
+    return 0
+  done
+}
+
+# Prints the standby servers the prod instances of this server use, one per
+# line, stopped instances included. Left out: those of a refused setting,
+# those not prepared, and the instances with STANDBY=off.
+standby_hosts () {
+  local dir key value on host every
+  for dir in "$SUITECRM_DIR"/*/; do
+    dir="${dir%/}"
+    [ -f "$dir/compose.yaml" ] && [ "$(instance_environment "$dir")" = prod ] || continue
+    on="" host="" every=""
+    while IFS='=' read -r key value; do
+      case $key in
+        STANDBY) on="$value" ;;
+        STANDBY_HOST) host="$value" ;;
+        STANDBY_EVERY) every="$value" ;;
+      esac
+    done < <(standby_settings "$dir")
+    [ "$on" != off ] && [ -z "$(standby_problem "$on" "$host" "$every")" ] \
+      && [ -z "$(standby_unprepared "$host")" ] || continue
+    printf '%s\n' "$host"
+  done | sort -u
+}
+
 # Runs restic in Docker on this server's repository on a standby server,
 # over SFTP with the key of make standby@init (SFTP is all it opens).
 #
@@ -306,6 +342,37 @@ restic_standby_run () {
     "$RESTIC_IMAGE" \
     -o sftp.command="ssh -i /run/secrets/ssh-key -o UserKnownHostsFile=/run/secrets/known-hosts -o StrictHostKeyChecking=yes -o BatchMode=yes standby-$STANDBY_NAME@$host -s sftp" \
     "$@"
+}
+
+# The same, when a lock is in the way: one left by an interrupted restic (a
+# server that stopped) would block every copy, or every pruning, for good.
+# restic removes only the locks nobody has refreshed for 30 minutes, then this
+# tries once more. One still in use is left alone: the command fails.
+#
+# @param string $1 Standby server
+# @param string $@ restic arguments
+restic_standby_unlocked () {
+  local status=0
+  restic_standby_run "$@" || status=$?
+  # 11: the repository is already locked.
+  [ "$status" = 11 ] || return "$status"
+  info "Dépôt verrouillé sur $1 : retrait des verrous abandonnés, puis un nouvel essai."
+  restic_standby_run "$1" unlock && restic_standby_run "$@"
+}
+
+# Removes the old copies of this server on a standby server. Each instance is
+# a group of its own (its tags), and the rules count its copies, not the days
+# since: one that is no longer copied keeps its last ones.
+#
+# @param string $1 Standby server
+# @param string $@ More restic arguments, e.g. --dry-run
+standby_prune () {
+  local host="$1"
+  shift
+  restic_standby_unlocked "$host" forget --prune --host "$(hostname)" --group-by host,tags \
+    --keep-last "$STANDBY_KEEP_LAST" \
+    --keep-hourly "$STANDBY_KEEP_HOURLY" \
+    --keep-daily "$STANDBY_KEEP_DAILY" "$@"
 }
 
 # Prints the standby settings of an instance, one KEY=value per line: those

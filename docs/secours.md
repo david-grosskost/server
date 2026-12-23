@@ -19,8 +19,30 @@ de MariaDB, ni les caches. Les démos et les autres environnements ne sont pas c
 
 Les copies vont dans un dépôt [restic](https://restic.net/) **chiffré**, sur le serveur
 de secours, par SFTP, marquées du nom de l'instance. Rétention, par instance : les 4
-dernières copies, puis une par heure sur 24 heures, puis une par jour sur 7 jours (le
-ménage se fait au premier passage après 4 h).
+dernières copies, puis une par heure sur 24 heures, puis une par jour sur 7 jours, soit une
+trentaine en tout (voir « Le ménage des vieilles copies »).
+
+## Le ménage des vieilles copies
+
+- **Quand** : une fois par jour, au premier passage à partir de 4 h, que des copies aient été
+  faites ou non à ce passage. Serveur éteint à 4 h : au passage suivant. La date du dernier
+  ménage réussi est dans `data/standby/<serveur de secours>.pruned`.
+- **Où** : sur chaque serveur de secours utilisé par les prods de ce serveur. Celui d'un
+  réglage refusé (invalide, ce serveur lui-même, pas préparé) est ignoré.
+- **En échec** : signalé à Healthchecks.io, et retenté au passage suivant, une fois par
+  passage. Les copies continuent.
+- **Une prod arrêtée, retirée ou en `STANDBY=off` garde ses dernières copies** : la règle
+  compte les copies de chaque prod, pas les jours écoulés. Pour les supprimer :
+  `make standby@forget`.
+- **Un seul passage à la fois** : pendant un long ménage, les passages programmés ne font
+  rien, et une commande lancée à la main attend son tour. Aucune copie n'est donc faite
+  pendant ce temps. Au-delà d'une heure, Healthchecks.io peut écrire que la copie est en
+  retard : attendre la fin du ménage.
+- **Interrompu** (serveur redémarré…) : le verrou laissé dans le dépôt est retiré seul au bout
+  de 30 minutes ; d'ici là, les passages échouent et le disent.
+
+`make standby@prune-preview` montre ce que le ménage garderait et supprimerait, sans rien
+effacer. `make standby@run STANDBY_MAINTENANCE=1` le fait tout de suite.
 
 ## Réglages : le serveur, puis chaque client
 
@@ -198,8 +220,8 @@ cd /srv/server && make standby@check && make standby@run INSTANCE=cyclo-simon
 
 Seule cette instance est copiée, tout de suite. La commande échoue si elle ne peut pas
 l'être (arrêtée, `STANDBY=off`, réglage invalide). Healthchecks.io n'est pas prévenu : ce
-passage ne dit rien des autres prods. Éviter les minutes 0, 15, 30 et 45, où passe la copie
-programmée : les deux écriraient en même temps le dump de la même base.
+passage ne dit rien des autres prods. Si la copie programmée est en cours, la commande
+attend sa fin.
 
 ## L'image téléchargée d'avance
 
@@ -214,10 +236,11 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 |---|---|---|
 | `make standby@init [HOST=<serveur>]` | serveur qui envoie | clé, mot de passe, empreinte, puis dépôt de copies, pour `STANDBY_HOST` ou `HOST` |
 | `make standby@authorize FROM=<serveur>` | serveur de secours | autorise un serveur qui envoie, garde son mot de passe |
-| `make standby@run` | serveur qui envoie | les copies dont c'est le tour ; `STANDBY_FORCE=1` : toutes, maintenant ; `INSTANCE=<instance>` : celle-là seulement, maintenant |
+| `make standby@run` | serveur qui envoie | les copies dont c'est le tour ; `STANDBY_FORCE=1` : toutes, maintenant ; `STANDBY_MAINTENANCE=1` : le ménage aussi, maintenant ; `INSTANCE=<instance>` : celle-là seulement, maintenant |
 | `make standby@check` | serveur qui envoie | vérifie les réglages de chaque prod, et que le serveur de secours n'est pas ce serveur ; ne copie rien |
 | `make standby@schedule` | chaque serveur | copie tous les quarts d'heure (s'il envoie), image chaque nuit (s'il reçoit) |
 | `make standby@snapshots [HOST=<serveur>]` | serveur qui envoie | les copies présentes sur chaque serveur de secours, et leur taille |
+| `make standby@prune-preview` | serveur qui envoie | montre ce que le ménage garderait et supprimerait, sans rien effacer |
 | `make standby@forget INSTANCE=<instance> [HOST=<serveur>]` | serveur qui envoie | supprime les copies d'une instance qui ne tourne plus ici (après un retour de bascule, un client parti) |
 | `make standby@logs` | serveur qui envoie | journal des copies, prochaine copie |
 | `make standby@alert` | serveur qui envoie | alerte Healthchecks.io de la copie |
@@ -225,6 +248,7 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 | `make standby@failover FROM=<serveur> INSTANCE=<instance> [SNAPSHOT=<id>]` | serveur de secours | bascule : l'instance repart ici, son adresse suit |
 | `make instance@stop INSTANCE=<instance>` | serveur revenu, ou de secours au retour | arrête une instance, sans rien supprimer |
 | `make instance@forget INSTANCE=<instance>` | chaque serveur où elle a tourné | client parti : ses sauvegardes, son dump et ses copies de secours oubliés ([sauvegardes](sauvegardes.md#oublier-une-instance)) |
+| `make standby@smoke` | développement | essai complet du ménage, à part, avec de faux serveurs |
 | `make dns@credentials` | chaque serveur de secours | range la clé OVH de la bascule |
 | `make dns@point NAME=<adresse> [IP=…]` | où l'on veut | fait pointer une adresse vers ce serveur (durée de vie 1 min) |
 
@@ -238,4 +262,5 @@ make standby@check       # réglages valides, serveur de secours différent et p
 make standby@logs        # la dernière copie a-t-elle réussi ? quand est la prochaine ?
                          # et sur healthchecks.io : le contrôle srv-standby-… est-il vert ?
 make standby@snapshots   # une copie par heure (ou selon STANDBY_EVERY) pour chaque prod ?
+                         # une trentaine par prod, pas des centaines ?
 ```

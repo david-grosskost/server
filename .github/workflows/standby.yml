@@ -1,0 +1,23 @@
+# Tries the pruning of the standby copies for real, with restic and SFTP, on
+# made-up servers (make standby@smoke).
+name: Standby
+
+on:
+  pull_request:
+    paths:
+      - .make/standby.mk
+      - .make/scripts/lib.sh
+      - .make/scripts/standby/**
+      - .github/workflows/standby.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Try the pruning of the copies
+        run: make standby@smoke

@@ -44,6 +44,11 @@ groups:
     rules:
       - record: monitoring:container_cpu:cores
         expr: sum by (server, client, environment, container) (rate(server_container_cpu_seconds_total[5m]))
+      # Nothing for a container without a limit.
+      - record: monitoring:container_memory:ratio
+        expr: |
+          max by (server, client, environment, container) (server_container_memory_bytes)
+            / (max by (server, client, environment, container) (server_container_memory_limit_bytes) > 0)
       - record: monitoring:container_restarts:15m
         expr: |
           max by (server, client, environment, container) (increase(server_container_restarts_total[15m]))

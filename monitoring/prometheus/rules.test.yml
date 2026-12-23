@@ -91,6 +91,35 @@ tests:
           - labels: 'monitoring:site_certificate:days{server="ovh", client="acme", environment="prod", site="acme.example.com"}'
             value: 10
 
+  - name: memory of a container against its limit, near it for a while or not
+    interval: 1m
+    input_series:
+      - series: 'server_container_memory_bytes{server="ovh", container="near"}'
+        values: 50x5 95x20
+      - series: 'server_container_memory_limit_bytes{server="ovh", container="near"}'
+        values: 100x25
+      # Near its limit for 5 minutes only.
+      - series: 'server_container_memory_bytes{server="ovh", container="peak", client="acme", environment="prod"}'
+        values: 50x5 95x4 50x20
+      - series: 'server_container_memory_limit_bytes{server="ovh", container="peak", client="acme", environment="prod"}'
+        values: 100x30
+      - series: 'server_container_memory_bytes{server="ovh", container="unlimited"}'
+        values: 95x30
+    promql_expr_test:
+      - expr: monitoring:container_memory:ratio
+        eval_time: 8m
+        exp_samples:
+          - labels: 'monitoring:container_memory:ratio{server="ovh", container="near"}'
+            value: 0.95
+          - labels: 'monitoring:container_memory:ratio{server="ovh", container="peak", client="acme", environment="prod"}'
+            value: 0.95
+      # What the alert waits for: above 90 % for 10 minutes without a break.
+      - expr: min_over_time(monitoring:container_memory:ratio[10m]) > 0.9
+        eval_time: 18m
+        exp_samples:
+          - labels: '{server="ovh", container="near"}'
+            value: 0.95
+
   - name: restarts in a loop, not a single restart
     interval: 1m
     input_series:

@@ -1,6 +1,8 @@
 # Overlay of the center: Prometheus (measures), Loki (logs), Grafana, and the
 # door through which the other servers send theirs. Data in
-# data/monitoring/, left out of the backups. Memory: 1.2 GB at most in all.
+# data/monitoring/, left out of the backups. Memory: 1.9 GB at most in
+# all. Each GOMEMLIMIT stays about 20 % under the limit of its container: what
+# is not Go's own memory (programs and files mapped, plugins) counts too.
 
 x-container: &container
   restart: unless-stopped
@@ -12,9 +14,9 @@ x-container: &container
 services:
   alloy:
     # It also receives what the other servers send.
-    mem_limit: 200m
+    mem_limit: 350m
     environment:
-      GOMEMLIMIT: 170MiB
+      GOMEMLIMIT: 280MiB
     volumes:
       - ./alloy/center.alloy:/etc/monitoring/alloy/center.alloy:ro
     networks:
@@ -43,7 +45,9 @@ services:
     <<: *container
     container_name: ${MONITORING_PROJECT}-prometheus
     image: prom/prometheus:v3.17.0
-    mem_limit: 250m
+    mem_limit: 400m
+    environment:
+      GOMEMLIMIT: 320MiB
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -75,12 +79,12 @@ services:
     <<: *container
     container_name: ${MONITORING_PROJECT}-grafana
     image: grafana/grafana:13.4.1
-    mem_limit: 450m
+    mem_limit: 800m
     depends_on:
       - prometheus
       - loki
     environment:
-      GOMEMLIMIT: 380MiB
+      GOMEMLIMIT: 640MiB
       GF_SERVER_ROOT_URL: https://${MONITORING_GRAFANA_HOST}/
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
       GF_SECURITY_COOKIE_SECURE: "true"
@@ -96,6 +100,11 @@ services:
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # Grafana starts one program per data source it comes with, used or not:
+      # more than half of its memory at the start. Only Prometheus and Loki stay.
+      GF_PLUGINS_DISABLE_PLUGINS: "cloudwatch,elasticsearch,grafana-azure-monitor-datasource,\
+        grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,mssql,mysql,\
+        opentsdb,stackdriver,tempo,zipkin"
       # E-mails: empty settings, no e-mail.
       GF_SMTP_ENABLED: ${MONITORING_SMTP_ENABLED}
       GF_SMTP_HOST: ${MONITORING_SMTP_HOST}

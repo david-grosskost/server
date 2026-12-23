@@ -294,6 +294,34 @@ groups:
               expression: A
               conditions:
                 - evaluator: { type: gt, params: [0] }
+      - uid: container-memory
+        title: 'Conteneur proche de sa limite de mémoire'
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: KeepLast
+        labels:
+          severity: warning
+          rule: container-memory
+        annotations:
+          summary: '{{ $labels.container }} utilise {{ with $values.A.Value }}{{ humanizePercentage . }}{{ end }} de sa limite de mémoire sur {{ $labels.server }}'
+          description: 'ouvrir le tableau Un serveur dans Grafana. Si sa mémoire continue de monter, augmenter sa limite avant qu''il ne soit tué : APP_MEMORY_LIMIT, CRON_MEMORY_LIMIT ou DB_MEMORY_LIMIT dans le .env.local d''une instance, mem_limit dans monitoring/ pour la surveillance.'
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            model:
+              refId: A
+              instant: true
+              expr: 'monitoring:container_memory:ratio'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
       - uid: certificate
         title: 'Certificat bientôt expiré'
         condition: C

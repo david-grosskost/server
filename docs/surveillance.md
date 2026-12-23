@@ -38,6 +38,7 @@ flowchart LR
 | Mots de passe, identifiants, jeton | `secrets/monitoring/` (sauvegardés) |
 | Mesures et journaux | `data/monitoring/` (**pas** sauvegardés : volumineux et sans valeur) |
 | Ce qui tourne chaque minute | `srv-monitoring-collect` : liste des sites, état des conteneurs |
+| Ce qui tourne à part, chaque minute | `srv-monitoring-backups` : liste des sauvegardes et des copies de secours |
 | Ce qui tourne toutes les 5 minutes | `srv-monitoring-witness` : signal au témoin (centre) |
 
 ## Installation
@@ -128,6 +129,45 @@ Un message au début, un rappel par jour, un message quand c'est rétabli. Seuil
 - Chaque destinataire est facultatif. Sans e-mail ni Suite Manager, Grafana montre quand même
   les alertes.
 
+## Les sauvegardes
+
+La surveillance publie aussi l'état des [sauvegardes](sauvegardes.md) et des
+[copies de secours](secours.md), que le Suite Manager affiche. **Lecture seule** : rien ne lance,
+ne restaure ni n'efface une sauvegarde. Aucune alerte Grafana là-dessus : Healthchecks.io reste
+seul à prévenir d'une sauvegarde manquée.
+
+- `backup@run` et `standby@run` laissent à la fin une marque dans `data/backup-marks` (date et
+  résultat), partagé avec le groupe `docker` : `ubuntu` et `deploy` y écrivent. Une marque
+  impossible à écrire est signalée, la sauvegarde continue. Sans surveillance installée : rien.
+- `srv-monitoring-backups` relit la liste d'un dépôt après une marque, et au moins toutes les
+  12 heures ; après un échec, il attend 15 minutes. Il lit sans verrou (`--no-lock`), dans une
+  tâche à part : une copie lente à lire en SFTP ne retarde pas les autres mesures.
+- Les prods d'une sauvegarde sont cherchées une seule fois, au premier niveau de
+  `/srv/suitecrm`, puis gardées dans `data/monitoring/backups/`. Après `instance@forget`, les
+  identifiants changent : elles sont relues.
+
+| Mesure | Étiquettes | Valeur |
+|---|---|---|
+| `server_backup_timestamp_seconds` | `type`, `snapshot`, `client`, `environment` | date d'une sauvegarde encore présente ; une ligne par prod qu'elle contient, sans `client` si elle n'en contient aucune |
+| `server_backup_attempt_timestamp_seconds`, `server_backup_attempt_success` | `type` | dernier passage de ce type ; 1 réussi, 0 en échec |
+| `server_backup_read_timestamp_seconds` | | dernière lecture réussie de la liste |
+| `server_backup_repository_bytes` | | taille du dépôt (relue une fois par jour) |
+| `server_standby_timestamp_seconds` | `kept_on`, `snapshot`, `client`, `environment` | date d'une copie de secours encore présente |
+| `server_standby_attempt_timestamp_seconds`, `server_standby_attempt_success` | `client`, `environment` | dernière copie tentée ; 1 réussie, 0 en échec |
+| `server_standby_interval_seconds` | `client`, `environment`, `kept_on` | fréquence prévue des copies |
+| `server_standby_disabled` | `client`, `environment`, `reason` | 1 : pas de copie |
+| `server_standby_read_timestamp_seconds`, `server_standby_repository_bytes` | `kept_on` | comme pour les sauvegardes |
+
+- `server` : le serveur qui a **fait** la sauvegarde ou la copie. `kept_on` : celui qui **garde**
+  la copie, tel qu'écrit dans `STANDBY_HOST`. `type` : l'étiquette de la sauvegarde (`nightly`,
+  `pre-deploy`…). `snapshot` : l'identifiant court. Seules les **prods** sont listées.
+- `reason` : `off` (`STANDBY=off`), `no-host` (pas de `STANDBY_HOST`), `invalid` (réglage
+  refusé), `not-prepared` (`make standby@init` à faire), `stopped` (prod arrêtée).
+- Ces noms sont lus par le Suite Manager : en changer un casse ses pages.
+- **Nombre de séries** : au plus 23 sauvegardes gardées par type, une série par prod contenue ;
+  environ 35 copies par prod. Pour un serveur de 5 prods : 200 à 400 séries, très peu pour
+  Prometheus.
+
 ## Les tableaux de bord
 
 - **Vue d'ensemble** : serveurs, sites, alertes en cours. C'est la page d'accueil.
@@ -151,6 +191,7 @@ gardée. Pour un essai libre, en faire une copie dans Grafana.
 | `make monitoring@logs` | journaux de la surveillance ; `SERVICE=grafana` pour un seul |
 | `make monitoring@test` | fausse alerte de bout en bout, depuis n'importe quel serveur |
 | `make monitoring@uninstall` | retire tout sauf les données ; `DATA=1` les supprime aussi |
+| `make monitoring@backups` | relit les sauvegardes si besoin ; `FORCE=1` : tout, maintenant |
 | `make monitoring@collect`, `monitoring@witness` | lancées par les minuteurs ; à la main pour voir |
 | `make monitoring@check`, `monitoring@smoke` | développement : contrôles, et essai complet à part |
 
@@ -178,6 +219,7 @@ Commencer par `make monitoring@status`, sur le serveur concerné.
 | Pas de notification push | l'adresse et le secret de l'appel dans le `.env` du Suite Manager ; `make monitoring@logs SERVICE=grafana` |
 | Un serveur est « muet » alors qu'il marche | sur ce serveur : `make monitoring@logs SERVICE=alloy`. `401` : identifiant révoqué ou faux ; `403` : `make monitoring@allow` sur le centre |
 | Un site manque | `make monitoring@collect` sur son serveur : il affiche la liste |
+| Sauvegardes « inconnues » dans le Suite Manager | sur le serveur : `make monitoring@backups FORCE=1`, qui dit quel dépôt ne se lit pas ; journal : `journalctl -u srv-monitoring-backups` |
 | Healthchecks.io écrit alors que Grafana marche | `make monitoring@witness` sur le centre : il dit ce qui ne va pas |
 | Mot de passe de Grafana changé puis perdu | `docker exec -it monitoring-grafana grafana cli admin reset-admin-password <nouveau>`, puis l'écrire dans `secrets/monitoring/grafana-admin-password` |
 | Trop de journaux | tableau Journaux, « Lignes par conteneur » ; ou baisser `retention_period` dans `monitoring/loki/loki.yml` |

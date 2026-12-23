@@ -24,7 +24,14 @@ export MONITORING_SMTP_NETWORK=$P-smtp MONITORING_SMTP_HOST=mail.smoke.test:1025
 export MONITORING_EMAIL=equipe@smoke.test MONITORING_WEBHOOK_URL=http://$P-hook:8080/webhooks/grafana
 export MONITORING_SITES="" MONITORING_CROWDSEC=$P-none MONITORING_GROUP_INTERVAL=10s
 export MONITORING_DATA_DIR=$WORK/center/data MONITORING_SECRETS_DIR=$WORK/center/secrets
-export MONITORING_OVERLAY=$WORK/center.yaml SUITECRM_DIR=$WORK/center/suitecrm INSTANCE_STOPPED_DIR=$WORK/center/stopped
+export MONITORING_OVERLAY=$WORK/center.yaml INSTANCE_STOPPED_DIR=$WORK/center/stopped
+# The backups (smoke-backups.sh): absolute, as restic keeps the paths.
+export BACKUP_SOURCE="$PWD/$WORK/center" SUITECRM_DIR="$PWD/$WORK/center/suitecrm" BACKUP_ENVIRONMENTS=prod
+export BACKUP_DIR="$PWD/$WORK/center/backups" BACKUP_REPOSITORY="$PWD/$WORK/center/backups/restic" BACKUP_SECRETS=$WORK/backups/secrets
+export BACKUP_PASSWORD_FILE=$BACKUP_SECRETS/restic-password BACKUP_DUMP_DIR=$WORK/center/dumps BACKUP_CACHE_DIR=$WORK/backups/cache
+export BACKUP_PING_FILE=$BACKUP_SECRETS/none STANDBY_PING_FILE=$BACKUP_SECRETS/none BACKUP_MARKS_DIR=$WORK/center/data/marks
+export STANDBY_SECRETS_DIR=$BACKUP_SECRETS/standby STANDBY_STATE_DIR=$WORK/backups/standby STANDBY=on STANDBY_HOST="" STANDBY_EVERY=60
+export STANDBY_NAME=smoke STANDBY_RECEIVE_DIR=/copies SMOKE_SFTP=$P-sftp
 . "$(dirname "$0")/lib.sh"
 command -v openssl >/dev/null || die "monitoring@smoke : openssl introuvable"
 
@@ -45,8 +52,12 @@ clean () {
   for project in $P-agent $P; do
     docker compose -p "$project" down --volumes --remove-orphans >/dev/null 2>&1 || true
   done
-  docker rm -f $P-traefik $P-traefik-docker $P-mail $P-hook smoke-acme-app smoke-beta-app demo-smoke-app >/dev/null 2>&1 || true
+  docker rm -f $P-traefik $P-traefik-docker $P-mail $P-hook $P-sftp smoke-acme-app smoke-beta-app demo-smoke-app >/dev/null 2>&1 || true
   docker network rm $P-proxy $P-smtp >/dev/null 2>&1 || true
+  # On Linux, what restic wrote belongs to root.
+  if [ "$linux" = 1 ] && [ -d "$WORK/center/backups" ]; then
+    docker run --rm -v "$PWD/$WORK:/work" "$FIREWALL_TEST_IMAGE" rm -rf /work/center/backups /work/backups || true
+  fi
   rm -rf "$WORK"
 }
 
@@ -185,6 +196,9 @@ SERVER=agent.smoke.test "$SCRIPTS/monitoring/agent.sh" >/dev/null 2>&1 || die "m
 # shellcheck disable=SC2016 # read by the other bash
 as_agent bash -c '. "$0"; prepare_monitoring_directories; cp "$1" "$MONITORING_SECRETS_DIR/push-password"; "$SCRIPTS/monitoring/collect.sh"; start_monitoring' \
   "$SCRIPTS/monitoring/lib.sh" "$MONITORING_AGENTS_DIR/agent.smoke.test" >/dev/null 2>&1 || die "monitoring@smoke : l'agent ne démarre pas"
+# Meanwhile, the backups: their own work folder, and their own log.
+"$SCRIPTS/monitoring/smoke-backups.sh" > $WORK/backups.log 2>&1 &
+backups=$!
 # In place of the timers.
 ( while :; do "$SCRIPTS/monitoring/collect.sh"; as_agent "$SCRIPTS/monitoring/collect.sh"; sleep 5; done ) >/dev/null 2>&1 &
 collecting=$!
@@ -229,6 +243,12 @@ if [ "$linux" = 1 ]; then
 fi
 expect "journaux du centre" logged '{server="centre.smoke.test",client="smoke-acme",environment="prod"} |= "bonjour"'
 expect "journaux de l'agent" logged '{server="agent.smoke.test",container="smoke-beta-app"} |= "bonjour"'
+
+wait "$backups" || { cat $WORK/backups.log; exit 1; }
+cat $WORK/backups.log
+expect "sauvegardes dans Prometheus" measured 'count(server_backup_timestamp_seconds{server="centre.smoke.test",client="smoke-acme",environment="prod",type=~"nightly|pre-deploy"}) >= 2'
+expect "copie de secours dans Prometheus" measured 'server_standby_timestamp_seconds{server="centre.smoke.test",client="smoke-acme",kept_on!=""} > 1e9'
+expect "date de la dernière lecture dans Prometheus" measured 'time() - server_backup_read_timestamp_seconds{server="centre.smoke.test"} < 600'
 
 expect "envoi refusé sans identifiant (mesures)" code_is 401 -X POST https://push.smoke.test/api/v1/metrics/write
 expect "envoi refusé sans identifiant (journaux)" code_is 401 -X POST https://push.smoke.test/loki/api/v1/push

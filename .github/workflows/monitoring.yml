@@ -9,7 +9,10 @@ on:
       - monitoring/**
       - .make/monitoring.mk
       - .make/scripts/lib.sh
+      - .make/scripts/backup/**
+      - .make/scripts/instance/**
       - .make/scripts/monitoring/**
+      - .make/scripts/standby/**
       - .github/workflows/monitoring.yml
 
 permissions:

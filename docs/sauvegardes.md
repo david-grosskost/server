@@ -71,6 +71,22 @@ Le retour arrière automatique (smoke test en échec) ne remet que le code : éc
 sans décision humaine ferait perdre ce qui a été saisi entre-temps. La restauration reste
 donc un choix, avec cette sauvegarde toute prête.
 
+## Dans le Suite Manager
+
+Sur un serveur où la [surveillance](surveillance.md#les-sauvegardes) est installée, la liste
+des sauvegardes et des copies de secours, leur date et leur résultat sont visibles dans le
+Suite Manager, en lecture seule. Une restauration se fait toujours ici, sur le serveur.
+
+Serveur où la surveillance est déjà installée, une fois, avec l'utilisateur du serveur
+(`ubuntu`) :
+
+```bash
+cd /srv/server && git pull --ff-only && make monitoring@update && make monitoring@backups FORCE=1
+```
+
+La première lecture cherche les prods de chaque sauvegarde : quelques minutes. Sans
+surveillance, rien à faire : les sauvegardes tournent comme avant.
+
 ## Rétention
 
 Après chaque sauvegarde nocturne, restic garde, séparément pour les sauvegardes `nightly`

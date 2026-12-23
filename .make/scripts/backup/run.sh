@@ -27,6 +27,9 @@
 # failure, sends the alert. The pre-deploy runs send nothing: their success
 # must not hide a missed night.
 #
+# On a server with the monitoring, each run leaves its date and result for the
+# Suite Manager (leave_mark, data/backup-marks): never a reason to fail.
+#
 # @usage make backup@run [BACKUP_TAG=pre-deploy] [BACKUP_MAINTENANCE=0]
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
@@ -49,6 +52,24 @@ BACKUP_MAINTENANCE="${BACKUP_MAINTENANCE:-1}"
 [[ $BACKUP_ENVIRONMENTS =~ ^[a-z0-9-]+( [a-z0-9-]+)*$ ]] \
   || die "backup@run : BACKUP_ENVIRONMENTS invalide : « $BACKUP_ENVIRONMENTS » (ex. prod, « prod demo » ou all)"
 
+# At the end, whatever it is: the mark for the monitoring, and, for the nightly
+# run, the signal to Healthchecks.io with the end of the log.
+started="$(date +%s)" log=""
+# shellcheck disable=SC2329 # called by the trap
+on_exit () {
+  local status=$1
+  leave_mark backup "$BACKUP_TAG" "$started $status"
+  [ -n "$log" ] || return 0
+  if [ "$status" = 0 ]; then
+    healthcheck_ping "$BACKUP_PING_FILE" "" "$(tail -n 5 "$log")"
+  else
+    healthcheck_ping "$BACKUP_PING_FILE" /fail "Échec (code $status) :
+$(tail -n 30 "$log")"
+  fi
+  rm -f "$log"
+}
+trap 'on_exit $?' EXIT
+
 # Files stay writable by the docker group: the next backup may run as
 # another user (nightly: the server user, before a deployment: deploy).
 umask 002
@@ -60,23 +81,9 @@ mkdir -p "$BACKUP_DUMP_DIR"
 if [ "$BACKUP_TAG" = nightly ] && [ -f "$BACKUP_PING_FILE" ]; then
   log="$(mktemp)"
   exec > >(tee "$log") 2>&1
-  # Status of the script, then the end of its log, sent as the alert text.
-  # shellcheck disable=SC2329 # called by the trap
-  on_exit () {
-    local status=$1
-    if [ "$status" = 0 ]; then
-      healthcheck_ping "$BACKUP_PING_FILE" "" "$(tail -n 5 "$log")"
-    else
-      healthcheck_ping "$BACKUP_PING_FILE" /fail "Échec (code $status) :
-$(tail -n 30 "$log")"
-    fi
-    rm -f "$log"
-  }
-  trap 'on_exit $?' EXIT
   healthcheck_ping "$BACKUP_PING_FILE" /start ""
 fi
 
-started="$(date +%s)"
 printf '\n  Sauvegarde de %s (%s)\n\n' "$BACKUP_SOURCE" "$(date '+%F %T')"
 
 # SuiteCRM instances: saved, or left out with their dump.

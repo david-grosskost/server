@@ -15,7 +15,7 @@ if [ "${DATA:-}" = 1 ]; then
 fi
 
 if command -v systemctl >/dev/null; then
-  for name in collect witness; do
+  for name in collect backups witness; do
     [ -f "/etc/systemd/system/$MONITORING_UNIT-$name.timer" ] || continue
     run sudo systemctl disable --now "$MONITORING_UNIT-$name.timer"
     run sudo rm -f "/etc/systemd/system/$MONITORING_UNIT-$name.timer" "/etc/systemd/system/$MONITORING_UNIT-$name.service"
@@ -27,7 +27,7 @@ run monitoring_compose down --remove-orphans
 
 if [ "${DATA:-}" = 1 ]; then
   # Named one by one: nothing else can go.
-  for name in alloy generated grafana loki prometheus state; do
+  for name in alloy backups generated grafana loki prometheus state; do
     rm -rf "${MONITORING_DATA_DIR:?}/$name"
   done
   info "Surveillance retirée, données supprimées. Réglages et secrets gardés."

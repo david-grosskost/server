@@ -215,6 +215,9 @@ reçoit des copies (et la copie tous les quarts d'heure sur un serveur qui en en
 | `make dns@credentials` | chaque serveur de secours | range la clé OVH de la bascule |
 | `make dns@point NAME=<adresse> [IP=…]` | où l'on veut | fait pointer une adresse vers ce serveur (durée de vie 1 min) |
 
+Avec la [surveillance](surveillance.md#les-sauvegardes), les copies de chaque prod sont aussi
+visibles dans le Suite Manager.
+
 ## Vérifier que tout va bien
 
 ```bash

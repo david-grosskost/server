@@ -38,4 +38,6 @@ for host in "${hosts[@]}"; do
   # --unsafe-allow-remove-all to accept that).
   restic_standby_run "$host" forget --tag "standby,$INSTANCE" --unsafe-allow-remove-all --prune
 done
+rm -f "$BACKUP_MARKS_DIR/standby.$INSTANCE"
+leave_mark standby _changed
 info "Copies de $INSTANCE supprimées."

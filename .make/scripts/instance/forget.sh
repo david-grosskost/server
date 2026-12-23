@@ -92,7 +92,7 @@ if [ -e "$dump" ]; then
   rm -f "$dump"
   done_lines+=("dump de la base ($BACKUP_DUMP_DIR/$INSTANCE-db.sql.gz) : supprimé")
 fi
-rm -f "$STANDBY_STATE_DIR/$INSTANCE.last"
+rm -f "$STANDBY_STATE_DIR/$INSTANCE.last" "$BACKUP_MARKS_DIR/standby.$INSTANCE"
 
 # 4. The copies on the standby servers.
 hosts=()
@@ -105,7 +105,7 @@ for host in "${hosts[@]}"; do
     failed=1
     continue
   fi
-  copies="$(grep -o '"short_id"' <<< "$json" | wc -l)"
+  copies="$({ grep -o '"short_id"' <<< "$json" || true; } | wc -l)"
   if [ "$copies" = 0 ]; then
     done_lines+=("copies de secours sur $host : aucune")
   elif restic_standby_run "$host" forget --retry-lock 30m --tag "standby,$INSTANCE" --unsafe-allow-remove-all --prune; then
@@ -115,6 +115,10 @@ for host in "${hosts[@]}"; do
     failed=1
   fi
 done
+
+# The lists of the Suite Manager: read again by the monitoring.
+leave_mark backup _changed
+leave_mark standby _changed
 
 printf '\n  Oublié de %s sur %s :\n' "$INSTANCE" "$server"
 for line in "${done_lines[@]}"; do

@@ -1,0 +1,58 @@
+# What the alerts, the dashboards and the Suite Manager read. One name per
+# notion, computed here only: the thresholds are in the alerts
+# (monitoring/grafana/provisioning/alerting/rules.yaml).
+# Tested by monitoring/prometheus/rules.test.yml (make monitoring@check).
+#
+# The Suite Manager reads monitoring:server_* and monitoring:site_*, with the
+# labels server, client, environment and site: renaming one breaks it.
+groups:
+  - name: servers
+    rules:
+      # 1: sends measures; 0: sent some once, and none for 3 minutes. Nothing
+      # for a server that never sent any, or whose identity was revoked
+      # (monitoring:server_expected, written by make monitoring@*).
+      - record: monitoring:server_up
+        expr: |
+          group by (server) (last_over_time(node_memory_MemTotal_bytes[3m]))
+          or
+          0 * group by (server) (last_over_time(node_memory_MemTotal_bytes[30d]))
+            and on (server) monitoring:server_expected
+      - record: monitoring:server_cpu:ratio
+        expr: 1 - avg by (server) (rate(node_cpu_seconds_total{mode="idle"}[5m]))
+      - record: monitoring:server_memory:ratio
+        expr: |
+          1 - max by (server) (node_memory_MemAvailable_bytes)
+            / max by (server) (node_memory_MemTotal_bytes)
+      # As df does: what is reserved for root counts as neither used nor free.
+      - record: monitoring:server_disk:ratio
+        expr: |
+          (max by (server) (node_filesystem_size_bytes) - max by (server) (node_filesystem_free_bytes))
+            / (max by (server) (node_filesystem_size_bytes) - max by (server) (node_filesystem_free_bytes)
+              + max by (server) (node_filesystem_avail_bytes))
+
+  - name: sites
+    rules:
+      - record: monitoring:site_up
+        expr: max by (server, client, environment, site) (probe_success)
+      - record: monitoring:site_duration:seconds
+        expr: max by (server, client, environment, site) (probe_duration_seconds)
+      - record: monitoring:site_certificate:days
+        expr: |
+          (max by (server, client, environment, site) (probe_ssl_earliest_cert_expiry) - time()) / 86400
+
+  - name: containers
+    rules:
+      - record: monitoring:container_cpu:cores
+        expr: sum by (server, client, environment, container) (rate(server_container_cpu_seconds_total[5m]))
+      - record: monitoring:container_restarts:15m
+        expr: |
+          max by (server, client, environment, container) (increase(server_container_restarts_total[15m]))
+      # Killed for lack of memory within 15 minutes: seen in its counter, or,
+      # when it restarted before being looked at (its counter starts again
+      # from 0), a restart while the server counted a kill.
+      - record: monitoring:container_oom_kills:15m
+        expr: |
+          max by (server, client, environment, container) (increase(server_container_oom_kills_total[15m])) > 0
+          or
+          max by (server, client, environment, container) (increase(server_container_restarts_total[5m])) > 0
+            and on (server) max by (server) (increase(node_vmstat_oom_kill[5m])) > 0

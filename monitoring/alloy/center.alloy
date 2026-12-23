@@ -1,0 +1,49 @@
+// The center: what its own agent measures goes straight to Prometheus and
+// Loki, and what the other servers send comes in here. Prometheus and Loki are
+// on a network of their own: only Grafana and this container reach them. The
+// reverse proxy asks for an identity before letting anything in
+// (compose.center.yaml), and nothing can be read through here.
+
+prometheus.receive_http "agents" {
+	http {
+		listen_address = "0.0.0.0"
+		listen_port    = 9001
+	}
+	forward_to = [prometheus.remote_write.center.receiver]
+}
+
+loki.source.api "agents" {
+	http {
+		listen_address = "0.0.0.0"
+		listen_port    = 9002
+	}
+	use_incoming_timestamp = true
+	forward_to             = [loki.write.center.receiver]
+}
+
+prometheus.remote_write "center" {
+	endpoint {
+		url = "http://prometheus:9090/api/v1/write"
+
+		queue_config {
+			capacity             = 2000
+			max_shards           = 2
+			max_samples_per_send = 1000
+		}
+
+		metadata_config {
+			send = false
+		}
+	}
+
+	wal {
+		truncate_frequency = "30m"
+		max_keepalive_time = "2h"
+	}
+}
+
+loki.write "center" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

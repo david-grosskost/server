@@ -1,0 +1,22 @@
+# Named by their uid in the alerts, the dashboards and the Suite Manager.
+apiVersion: 1
+datasources:
+  - name: Mesures
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      # One measure a minute.
+      timeInterval: 1m
+  - name: Journaux
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 500

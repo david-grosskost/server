@@ -1,0 +1,184 @@
+// The agent, on every server: the measures of the server, of its containers
+// and of its sites, and the logs of its containers. Loaded with agent.alloy or
+// center.alloy, which say where they go (prometheus.remote_write.center and
+// loki.write.center). See docs/surveillance.md.
+//
+// Few measures and few labels, on purpose: only what the dashboards and the
+// alerts use (monitoring/prometheus/rules.yml). Labels: server on everything;
+// client (the instance's slug) and environment (prod, demo, staging) on what
+// belongs to a SuiteCRM instance; container; site.
+
+logging {
+	level = "warn"
+}
+
+// ---------------------------------------------------------------- the server
+
+// Only /proc and /sys of the host are mounted. rootfs_path is one directory of
+// the host's disk, not its root: enough to measure the disk, and Alloy cannot
+// read the files of the server.
+prometheus.exporter.unix "server" {
+	procfs_path    = "/host/proc"
+	sysfs_path     = "/host/sys"
+	rootfs_path    = "/host/disk"
+	set_collectors = ["cpu", "meminfo", "filesystem", "vmstat", "textfile"]
+
+	filesystem {
+		mount_points_exclude = "^/.+"
+	}
+
+	// Written every minute by make monitoring@collect: the containers (with
+	// their labels) and the size of the data. Not cAdvisor, which Alloy embeds:
+	// since Docker 29 it needs the socket of containerd, which gives every right
+	// on the server.
+	textfile {
+		directory = "/etc/monitoring/state"
+	}
+}
+
+prometheus.scrape "server" {
+	targets         = prometheus.exporter.unix.server.targets
+	forward_to      = [prometheus.relabel.server.receiver]
+	job_name        = "server"
+	scrape_interval = "1m"
+}
+
+prometheus.relabel "server" {
+	forward_to = [prometheus.remote_write.center.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable)_bytes|node_filesystem_(size|free|avail)_bytes|node_vmstat_oom_kill|node_textfile_mtime_seconds|server_container_.+|monitoring_.+"
+		action        = "keep"
+	}
+
+	// Of the processor, the idle time alone: the rest is what is used.
+	rule {
+		source_labels = ["__name__", "mode"]
+		regex         = "node_cpu_seconds_total;(user|nice|system|iowait|irq|softirq|steal)"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "instance|job|device|fstype|device_error|mountpoint"
+		action = "labeldrop"
+	}
+
+	rule {
+		target_label = "server"
+		replacement  = sys.env("MONITORING_SERVER")
+	}
+}
+
+// ----------------------------------------------------------------- the sites
+
+// Written every minute by make monitoring@collect: the prod instances of this
+// server, and the addresses of MONITORING_SITES (.env).
+discovery.file "sites" {
+	files            = ["/etc/monitoring/state/sites.json"]
+	refresh_interval = "1m"
+}
+
+prometheus.exporter.blackbox "sites" {
+	// Through the public address, redirections followed: a page must answer 2xx.
+	config  = "{ modules: { site: { prober: http, timeout: 10s, http: { preferred_ip_protocol: ip4, headers: { User-Agent: \"Surveillance\" } } } } }"
+	targets = discovery.file.sites.targets
+}
+
+prometheus.scrape "sites" {
+	targets         = prometheus.exporter.blackbox.sites.targets
+	forward_to      = [prometheus.relabel.sites.receiver]
+	job_name        = "sites"
+	scrape_interval = "1m"
+	scrape_timeout  = "15s"
+}
+
+prometheus.relabel "sites" {
+	forward_to = [prometheus.remote_write.center.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "probe_success|probe_duration_seconds|probe_http_status_code|probe_ssl_earliest_cert_expiry"
+		action        = "keep"
+	}
+
+	rule {
+		regex  = "instance|job|name|module"
+		action = "labeldrop"
+	}
+
+	rule {
+		target_label = "server"
+		replacement  = sys.env("MONITORING_SERVER")
+	}
+}
+
+// ------------------------------------------------------------------ the logs
+
+discovery.docker "containers" {
+	host             = "tcp://socket-proxy:2375"
+	refresh_interval = "30s"
+}
+
+discovery.relabel "logs" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.+)"
+		target_label  = "container"
+	}
+
+	// /srv/suitecrm/<slug>: an instance. Its environment: that of its
+	// compose.<env>.yaml overlay.
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project_working_dir"]
+		regex         = "/srv/suitecrm/([a-z0-9-]+)"
+		target_label  = "client"
+	}
+
+	rule {
+		source_labels = ["client", "__meta_docker_container_label_com_docker_compose_project_config_files"]
+		regex         = ".+;.*compose\\.([a-z0-9-]+)\\.yaml"
+		target_label  = "environment"
+	}
+
+	// A staging runs with the overlay of a demo: its name tells it.
+	rule {
+		source_labels = ["client"]
+		regex         = "staging-.+"
+		target_label  = "environment"
+		replacement   = "staging"
+	}
+}
+
+loki.source.docker "containers" {
+	host       = "tcp://socket-proxy:2375"
+	targets    = discovery.relabel.logs.output
+	labels     = {server = sys.env("MONITORING_SERVER")}
+	forward_to = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+	forward_to = [loki.write.center.receiver]
+
+	// At the first start, Docker hands over everything it kept.
+	stage.drop {
+		older_than          = "24h"
+		drop_counter_reason = "too_old"
+	}
+
+	// A container that floods its log does not fill the disk of the center.
+	stage.limit {
+		rate                = 50
+		burst               = 1000
+		drop                = true
+		by_label_name       = "container"
+		max_distinct_labels = 10000
+	}
+
+	// Its own label, set by the Docker source: always the same.
+	stage.label_drop {
+		values = ["service_name"]
+	}
+}

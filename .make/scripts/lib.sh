@@ -69,7 +69,7 @@ STANDBY_EVERY="${STANDBY_EVERY:-60}"
 STANDBY="${STANDBY:-on}"
 # Name of this server on the standby servers: its user (standby-<name>) and
 # directory. The machine's name, e.g. vps-hostinger.
-STANDBY_NAME="${STANDBY_NAME:-$(hostname -s)}"
+STANDBY_NAME="${STANDBY_NAME:-$(hostname -s 2>/dev/null || hostname)}"
 # Where the copies of the other servers live, on a standby server: inside
 # BACKUP_DIR, so the nightly backup leaves them out (already encrypted, and
 # the other server's own business).
@@ -126,6 +126,15 @@ FIREWALL_UNIT="srv-firewall"
 FIREWALL_TEST_IMAGE="busybox:1.37.0"
 FIREWALL_TEST_HOST="${FIREWALL_TEST_HOST:-smtp.gmail.com}"
 FIREWALL_TEST_PORT="${FIREWALL_TEST_PORT:-587}"
+
+# Instances stopped on purpose (make instance@stop), one empty file each,
+# dated: not a failure for the monitoring until they start again.
+INSTANCE_STOPPED_DIR="${INSTANCE_STOPPED_DIR:-data/stopped}"
+
+# Monitoring (make monitoring@*), see docs/surveillance.md and
+# .make/scripts/monitoring/lib.sh. Its data (measures, logs) is left out of
+# the backups: large, and worth nothing once restored.
+MONITORING_DATA_DIR="${MONITORING_DATA_DIR:-data/monitoring}"
 
 # Prints an error and exits.
 #
@@ -350,12 +359,12 @@ server_ip () {
 # Never fails the caller: a monitoring outage must not stop a backup.
 #
 # @param string $1 File holding the ping URL (skipped if missing)
-# @param string $2 Signal: "" (success), /start or /fail
+# @param string $2 Signal: "" (success), /start, /fail, or /log (a note, no signal)
 # @param string $3 Text sent with it (shown in the alert), may be empty
 healthcheck_ping () {
   local url
   [ -f "$1" ] || return 0
   url="$(head -n 1 "$1")"
   curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "${3:-}" "$url$2" \
-    || info "Alerte : signal $2 non envoyé (Healthchecks.io injoignable), la sauvegarde continue."
+    || info "Alerte : signal $2 non envoyé (Healthchecks.io injoignable), la commande continue."
 }

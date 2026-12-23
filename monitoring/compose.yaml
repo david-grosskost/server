@@ -1,0 +1,73 @@
+# The agent, on every monitored server: Alloy, and the read-only door to
+# Docker it goes through. On the center, merged with compose.center.yaml;
+# elsewhere, with compose.agent.yaml (MONITORING_ROLE of .env). Started by the
+# make monitoring@* commands only, which set the MONITORING_* variables
+# (.make/scripts/monitoring/lib.sh). See docs/surveillance.md.
+name: ${MONITORING_PROJECT}
+
+# Memory: 200 MB at most in all on a server that is not the center.
+# Every container runs as the user of /srv/server (its data and secrets are
+# that user's), with no right of its own.
+x-container: &container
+  restart: unless-stopped
+  user: ${MONITORING_USER}
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  # The Docker socket gives every right on the server: Alloy never sees it, and
+  # can only read the list of the containers and their logs through here.
+  socket-proxy:
+    container_name: ${MONITORING_PROJECT}-socket-proxy
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    restart: unless-stopped
+    mem_limit: 40m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CONTAINERS: 1
+      # The discovery of the containers lists the networks too.
+      NETWORKS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - socket
+
+  alloy:
+    <<: *container
+    container_name: ${MONITORING_PROJECT}-alloy
+    image: grafana/alloy:v1.23.0
+    mem_limit: 160m
+    depends_on:
+      - socket-proxy
+    environment:
+      GOMEMLIMIT: 135MiB
+      MONITORING_SERVER: ${MONITORING_SERVER}
+      MONITORING_PUSH_HOST: ${MONITORING_PUSH_HOST}
+    command:
+      - run
+      # Not /etc/alloy: the image has a configuration of its own there.
+      - /etc/monitoring/alloy
+      - --storage.path=/var/lib/alloy
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --disable-reporting
+    volumes:
+      - ./alloy/common.alloy:/etc/monitoring/alloy/common.alloy:ro
+      - ${MONITORING_DATA}/alloy:/var/lib/alloy
+      # The sites to test and the state of the containers (monitoring@collect).
+      - ${MONITORING_DATA}/state:/etc/monitoring/state:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      # Any directory of the host's disk: enough to measure it.
+      - ${MONITORING_DATA}/state:/host/disk:ro
+    networks:
+      - socket
+      # The way out: the public addresses, and the center.
+      - default
+
+networks:
+  # Alloy and the socket proxy only.
+  socket:
+    internal: true

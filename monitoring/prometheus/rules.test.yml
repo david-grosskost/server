@@ -1,0 +1,140 @@
+# Tests of rules.yml: promtool test rules (make monitoring@check, and the CI).
+rule_files:
+  - rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: a silent server is 0, a revoked or unknown one is nothing
+    interval: 1m
+    input_series:
+      - series: 'monitoring:server_expected{server="ovh"}'
+        values: 1x60
+      - series: 'monitoring:server_expected{server="hostinger"}'
+        values: 1x60
+      - series: 'monitoring:server_expected{server="never-installed"}'
+        values: 1x60
+      - series: 'node_memory_MemTotal_bytes{server="ovh"}'
+        values: 8x60
+      - series: 'node_memory_MemTotal_bytes{server="hostinger"}'
+        values: 4x20 _x40
+      - series: 'node_memory_MemTotal_bytes{server="revoked"}'
+        values: 4x20 _x40
+    promql_expr_test:
+      - expr: monitoring:server_up
+        eval_time: 20m
+        exp_samples:
+          - labels: 'monitoring:server_up{server="ovh"}'
+            value: 1
+          - labels: 'monitoring:server_up{server="hostinger"}'
+            value: 1
+          - labels: 'monitoring:server_up{server="revoked"}'
+            value: 1
+      - expr: monitoring:server_up
+        eval_time: 30m
+        exp_samples:
+          - labels: 'monitoring:server_up{server="ovh"}'
+            value: 1
+          - labels: 'monitoring:server_up{server="hostinger"}'
+            value: 0
+
+  - name: processor, memory and disk of a server
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{server="ovh", cpu="0", mode="idle"}'
+        values: 0+15x20
+      - series: 'node_cpu_seconds_total{server="ovh", cpu="1", mode="idle"}'
+        values: 0+45x20
+      - series: 'node_memory_MemTotal_bytes{server="ovh"}'
+        values: 8x20
+      - series: 'node_memory_MemAvailable_bytes{server="ovh"}'
+        values: 2x20
+      - series: 'node_filesystem_size_bytes{server="ovh"}'
+        values: 100x20
+      - series: 'node_filesystem_free_bytes{server="ovh"}'
+        values: 24x20
+      - series: 'node_filesystem_avail_bytes{server="ovh"}'
+        values: 19x20
+    promql_expr_test:
+      - expr: monitoring:server_cpu:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'monitoring:server_cpu:ratio{server="ovh"}'
+            value: 0.5
+      - expr: monitoring:server_memory:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'monitoring:server_memory:ratio{server="ovh"}'
+            value: 0.75
+      - expr: monitoring:server_disk:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'monitoring:server_disk:ratio{server="ovh"}'
+            value: 0.8
+
+  - name: a site keeps its labels, its certificate is counted in days
+    interval: 1m
+    input_series:
+      - series: 'probe_success{server="ovh", client="acme", environment="prod", site="acme.example.com"}'
+        values: 1x5 0x5
+      - series: 'probe_ssl_earliest_cert_expiry{server="ovh", client="acme", environment="prod", site="acme.example.com"}'
+        values: 864600x10
+    promql_expr_test:
+      - expr: monitoring:site_up
+        eval_time: 8m
+        exp_samples:
+          - labels: 'monitoring:site_up{server="ovh", client="acme", environment="prod", site="acme.example.com"}'
+            value: 0
+      - expr: monitoring:site_certificate:days
+        eval_time: 10m
+        exp_samples:
+          - labels: 'monitoring:site_certificate:days{server="ovh", client="acme", environment="prod", site="acme.example.com"}'
+            value: 10
+
+  - name: restarts in a loop, not a single restart
+    interval: 1m
+    input_series:
+      - series: 'server_container_restarts_total{server="ovh", container="loop"}'
+        values: 0x20 4 7 8 9 10
+      - series: 'server_container_restarts_total{server="ovh", container="once"}'
+        values: 0x20 1x4
+      - series: 'server_container_restarts_total{server="ovh", container="deployed"}'
+        values: 5x20 0x4
+    promql_expr_test:
+      - expr: monitoring:container_restarts:15m >= 3
+        eval_time: 22m
+        exp_samples:
+          - labels: 'monitoring:container_restarts:15m{server="ovh", container="loop"}'
+            value: 7
+
+  - name: killed for lack of memory, seen or guessed, then forgotten
+    interval: 1m
+    input_series:
+      # A process of the container was killed, the container goes on.
+      - series: 'server_container_oom_kills_total{server="ovh", container="seen"}'
+        values: 0x20 1x40
+      # Killed and restarted between two looks.
+      - series: 'server_container_oom_kills_total{server="ovh", container="restarted"}'
+        values: 0x60
+      - series: 'server_container_restarts_total{server="ovh", container="restarted"}'
+        values: 0x20 1x40
+      - series: 'server_container_restarts_total{server="ovh", container="quiet"}'
+        values: 0x60
+      - series: 'node_vmstat_oom_kill{server="ovh"}'
+        values: 3x20 4x40
+      # Restarted for another reason, on a server that killed nothing.
+      - series: 'server_container_restarts_total{server="hostinger", container="crashed"}'
+        values: 0x20 1x40
+      - series: 'node_vmstat_oom_kill{server="hostinger"}'
+        values: 0x60
+    promql_expr_test:
+      - expr: count by (container) (monitoring:container_oom_kills:15m)
+        eval_time: 23m
+        exp_samples:
+          - labels: '{container="seen"}'
+            value: 1
+          - labels: '{container="restarted"}'
+            value: 1
+      - expr: monitoring:container_oom_kills:15m
+        eval_time: 45m
+        exp_samples: []

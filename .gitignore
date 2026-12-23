@@ -9,3 +9,7 @@
 
 # Database dumps and restic cache (make backup@run)
 /data/
+
+# Work folders of make monitoring@check and monitoring@smoke
+/.check.*/
+/.smoke/

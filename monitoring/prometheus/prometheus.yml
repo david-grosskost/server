@@ -1,0 +1,17 @@
+# The measures. Nothing is scraped from here: the agents (Alloy) write them.
+global:
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+  # The servers that must send measures, written by make monitoring@*.
+  - /etc/prometheus/generated/servers.yml
+
+storage:
+  tsdb:
+    # After a cut, an agent sends what it kept.
+    out_of_order_time_window: 2h
+    # Whichever comes first.
+    retention:
+      time: 30d
+      size: 5GB

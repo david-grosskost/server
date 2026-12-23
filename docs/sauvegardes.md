@@ -15,6 +15,7 @@ ses secrets, et ses données. Avec ces exceptions :
 | les instances SuiteCRM d'un environnement non choisi (par défaut : tout sauf `prod`) | une démo se recrée ; voir « Quelles instances » plus bas |
 | le contenu de `*/data/db` | les fichiers bruts de MariaDB : copiés pendant que la base tourne, ils peuvent être inutilisables. Les **dumps** les remplacent. |
 | le contenu de `*/data/app/cache` et `*/data/app/public/legacy/cache` | caches de SuiteCRM, reconstruits automatiquement |
+| le contenu de `/srv/server/data/monitoring` | mesures et journaux de la [surveillance](surveillance.md) : volumineux, sans valeur une fois restaurés (ses réglages et secrets sont sauvegardés) |
 
 Seul le contenu de ces dossiers est exclu : à la restauration, ils existent, vides, avec
 leur propriétaire.

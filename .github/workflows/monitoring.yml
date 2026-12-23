@@ -1,0 +1,32 @@
+# Checks the monitoring (monitoring/): the configuration with the official
+# tool of each program, then the whole of it, started for real on a Linux
+# machine: what Docker Desktop cannot show (disk, memory of the containers).
+name: Monitoring
+
+on:
+  pull_request:
+    paths:
+      - monitoring/**
+      - .make/monitoring.mk
+      - .make/scripts/lib.sh
+      - .make/scripts/monitoring/**
+      - .github/workflows/monitoring.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the configuration
+        run: make monitoring@check
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Try a center and an agent
+        run: make monitoring@smoke

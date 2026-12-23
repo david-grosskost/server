@@ -1,0 +1,143 @@
+# Overlay of the center: Prometheus (measures), Loki (logs), Grafana, and the
+# door through which the other servers send theirs. Data in
+# data/monitoring/, left out of the backups. Memory: 1.2 GB at most in all.
+
+x-container: &container
+  restart: unless-stopped
+  user: ${MONITORING_USER}
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  alloy:
+    # It also receives what the other servers send.
+    mem_limit: 200m
+    environment:
+      GOMEMLIMIT: 170MiB
+    volumes:
+      - ./alloy/center.alloy:/etc/monitoring/alloy/center.alloy:ro
+    networks:
+      - store
+      - proxy
+    labels:
+      - traefik.enable=true
+      # One address, two paths, nothing to read: each server has its own
+      # identity (make monitoring@agent), asked for by the reverse proxy.
+      - traefik.http.routers.${MONITORING_PROJECT}-metrics.rule=Host(`${MONITORING_PUSH_HOST}`) && Path(`/api/v1/metrics/write`)
+      - traefik.http.routers.${MONITORING_PROJECT}-metrics.entrypoints=websecure
+      - traefik.http.routers.${MONITORING_PROJECT}-metrics.service=${MONITORING_PROJECT}-metrics
+      - traefik.http.routers.${MONITORING_PROJECT}-metrics.middlewares=${MONITORING_PROJECT}-push
+      - traefik.http.services.${MONITORING_PROJECT}-metrics.loadbalancer.server.port=9001
+      - traefik.http.routers.${MONITORING_PROJECT}-logs.rule=Host(`${MONITORING_PUSH_HOST}`) && Path(`/loki/api/v1/push`)
+      - traefik.http.routers.${MONITORING_PROJECT}-logs.entrypoints=websecure
+      - traefik.http.routers.${MONITORING_PROJECT}-logs.service=${MONITORING_PROJECT}-logs
+      - traefik.http.routers.${MONITORING_PROJECT}-logs.middlewares=${MONITORING_PROJECT}-push
+      - traefik.http.services.${MONITORING_PROJECT}-logs.loadbalancer.server.port=9002
+      - traefik.http.middlewares.${MONITORING_PROJECT}-push.basicauth.users=${MONITORING_PUSH_USERS}
+      - traefik.http.middlewares.${MONITORING_PROJECT}-push.basicauth.removeheader=true
+
+  # Neither Prometheus nor Loki asks who is there: only Grafana and Alloy share
+  # their network, the sites of the reverse proxy never reach them.
+  prometheus:
+    <<: *container
+    container_name: ${MONITORING_PROJECT}-prometheus
+    image: prom/prometheus:v3.17.0
+    mem_limit: 250m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+      - --log.level=warn
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ${MONITORING_DATA}/generated:/etc/prometheus/generated:ro
+      - ${MONITORING_DATA}/prometheus:/prometheus
+    networks:
+      - store
+
+  loki:
+    <<: *container
+    container_name: ${MONITORING_PROJECT}-loki
+    image: grafana/loki:3.7.11
+    mem_limit: 280m
+    environment:
+      GOMEMLIMIT: 240MiB
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - ${MONITORING_DATA}/loki:/loki
+    networks:
+      - store
+
+  grafana:
+    <<: *container
+    container_name: ${MONITORING_PROJECT}-grafana
+    image: grafana/grafana:13.4.1
+    mem_limit: 450m
+    depends_on:
+      - prometheus
+      - loki
+    environment:
+      GOMEMLIMIT: 380MiB
+      GF_SERVER_ROOT_URL: https://${MONITORING_GRAFANA_HOST}/
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_LANGUAGE: fr-FR
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: Europe/Paris
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/monitoring/dashboards/vue-d-ensemble.json
+      GF_LOG_LEVEL: warn
+      # No statistics sent, no plugin downloaded: a smaller Grafana.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # E-mails: empty settings, no e-mail.
+      GF_SMTP_ENABLED: ${MONITORING_SMTP_ENABLED}
+      GF_SMTP_HOST: ${MONITORING_SMTP_HOST}
+      GF_SMTP_USER: ${MONITORING_SMTP_USER}
+      GF_SMTP_PASSWORD__FILE: /run/secrets/smtp-password
+      GF_SMTP_FROM_ADDRESS: ${MONITORING_SMTP_USER}
+      GF_SMTP_FROM_NAME: Surveillance
+      GF_SMTP_STARTTLS_POLICY: ${MONITORING_SMTP_TLS}
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      # The rules are versioned; who is told is written by monitoring@install.
+      - ./grafana/provisioning/alerting/rules.yaml:/etc/grafana/provisioning/alerting/rules.yaml:ro
+      - ./grafana/provisioning/alerting/templates.yaml:/etc/grafana/provisioning/alerting/templates.yaml:ro
+      - ${MONITORING_DATA}/generated/notifications.yaml:/etc/grafana/provisioning/alerting/notifications.yaml:ro
+      - ./grafana/dashboards:/etc/monitoring/dashboards:ro
+      - ${MONITORING_DATA}/grafana:/var/lib/grafana
+      - ${MONITORING_SECRETS}/grafana-admin-password:/run/secrets/grafana-admin-password:ro
+      - ${MONITORING_SECRETS}/smtp-password:/run/secrets/smtp-password:ro
+      - ${MONITORING_SECRETS}/webhook-secret:/run/secrets/webhook-secret:ro
+    networks:
+      store:
+      proxy:
+      # The only container of the monitoring that sends e-mails. The server's
+      # firewall lets SMTP out of this network only (make firewall@install):
+      # its gateway becomes the default route.
+      smtp-out:
+        gw_priority: 1
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.${MONITORING_PROJECT}-grafana.rule=Host(`${MONITORING_GRAFANA_HOST}`)
+      - traefik.http.routers.${MONITORING_PROJECT}-grafana.entrypoints=websecure
+      - traefik.http.services.${MONITORING_PROJECT}-grafana.loadbalancer.server.port=3000
+
+networks:
+  store:
+    internal: true
+  # Belongs to the reverse-proxy project: joined, never created here.
+  proxy:
+    name: proxy
+    external: true
+  # Created by make firewall@install.
+  smtp-out:
+    name: ${MONITORING_SMTP_NETWORK}
+    external: true

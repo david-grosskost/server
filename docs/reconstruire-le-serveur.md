@@ -12,7 +12,7 @@ GitHub et DNS. Relevé de l'existant le 6 novembre 2026.
 | SSH | port 22, clés uniquement, pas de connexion `root` |
 | Pare-feu de l'hôte | `ufw` : SSH, 80 et 443 |
 | Docker | Docker CE 29 et Compose 5, du dépôt officiel de Docker ; journaux des conteneurs limités à 3 × 10 Mo |
-| Services `srv-*` | `srv-backup.timer` (sauvegarde, 3 h 30), `srv-firewall` (SMTP sortant), `srv-docker-prune.timer` (nettoyage, dimanche) |
+| Services `srv-*` | `srv-backup.timer` (sauvegarde, 3 h 30), `srv-firewall` (SMTP sortant), `srv-docker-prune.timer` (nettoyage, dimanche), `srv-monitoring-collect.timer` et `srv-monitoring-witness.timer` (surveillance) |
 
 ## 0. Ce qui doit exister hors du serveur
 
@@ -24,6 +24,7 @@ gestionnaire de mots de passe :
 | **Le mot de passe restic** (`/srv/server/secrets/restic-password`) | relire les sauvegardes : sans lui, elles sont illisibles |
 | Les identifiants de l'API OVH (Application key, secret, consumer key) | certificat `*.david-grosskost.fr` (reverse-proxy) |
 | L'adresse de signal Healthchecks.io du contrôle `srv-backup` | alerte de la sauvegarde nocturne |
+| L'adresse de signal Healthchecks.io du contrôle `srv-monitoring`, le mot de passe d'application Gmail | témoin extérieur et e-mails de la surveillance |
 | La clé SSH privée de chaque poste | se connecter au serveur |
 
 > **Limite actuelle** : les sauvegardes sont sur le disque du serveur. Si le VPS est
@@ -152,6 +153,18 @@ anciennes sauvegardes ont été remises dans `/srv/backups/restic` **avant** de 
 elles restent alors lisibles. Sans dépôt existant, un nouveau mot de passe est généré :
 le copier dans le gestionnaire de mots de passe.
 
+La surveillance vient ensuite, une fois le reverse-proxy et le pare-feu SMTP en place :
+
+```bash
+cd /srv/server && make monitoring@install && make monitoring@alert
+```
+
+Avec `secrets/` et `.env` restaurés, Entrée garde chaque réglage, et les autres serveurs
+continuent d'envoyer sans rien changer. Sinon, refaire l'identifiant de chacun et le jeton du
+Suite Manager (voir [Surveillance](surveillance.md#installation)). Les anciennes mesures et les
+anciens journaux ne sont pas sauvegardés : Grafana repart vide, et `make monitoring@token`
+recrée le jeton.
+
 ## 9. Les instances SuiteCRM
 
 1. **Redéployer** chaque instance depuis GitHub : dépôt suitecrm-core → Actions →
@@ -170,6 +183,7 @@ le copier dans le gestionnaire de mots de passe.
 systemctl list-timers 'srv-*' --no-pager   # sauvegarde et nettoyage programmés
 systemctl is-active srv-firewall           # active
 make -C /srv/server firewall@test          # démo refusée, prod joignable
+make -C /srv/server monitoring@status      # serveurs et sites vus par la surveillance
 make -C /srv/server backup@run             # une sauvegarde complète, et le signal Healthchecks.io
 docker ps --format '{{.Names}}  {{.Status}}'
 ```

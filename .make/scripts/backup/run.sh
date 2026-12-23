@@ -5,7 +5,8 @@
 #
 # The raw database files (data/db) are not saved: copied while MariaDB runs,
 # they may be unusable. The dumps (data/dumps of this project) replace them.
-# Caches that SuiteCRM rebuilds are not saved either. Only the content of
+# Caches that SuiteCRM rebuilds are not saved either, nor the measures and
+# logs of the monitoring (data/monitoring). Only the content of
 # these directories is left out: restored, they exist, empty, with their owner.
 #
 # Only the SuiteCRM instances of BACKUP_ENVIRONMENTS (prod by default, set per
@@ -121,6 +122,7 @@ info "$databases base(s) exportée(s) dans $BACKUP_DUMP_DIR/."
 restic_run backup "$BACKUP_SOURCE" \
   --tag "$BACKUP_TAG" \
   --exclude "$BACKUP_DIR" \
+  --exclude "$PWD/$MONITORING_DATA_DIR/*/*" \
   "${excludes[@]}" \
   --exclude "$BACKUP_SOURCE/**/data/db/*" \
   --exclude "$BACKUP_SOURCE/**/data/app/cache/*" \

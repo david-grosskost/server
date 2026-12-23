@@ -10,3 +10,16 @@ updates:
     commit-message:
       prefix: ci
       include: scope
+
+  # The images of the monitoring (monitoring/compose*.yaml).
+  - package-ecosystem: docker-compose
+    directory: /monitoring
+    schedule:
+      interval: weekly
+    groups:
+      monitoring:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+      include: scope

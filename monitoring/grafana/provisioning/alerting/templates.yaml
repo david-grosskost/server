@@ -1,0 +1,15 @@
+# The text of the e-mails: what happens, and what to do.
+apiVersion: 1
+templates:
+  - orgId: 1
+    name: surveillance
+    template: |
+      {{ define "surveillance.titre" -}}
+      {{ if eq .Status "resolved" }}Rétabli : {{ .CommonLabels.alertname }}{{ with .CommonLabels.site }}, {{ . }}{{ else }}{{ with .CommonLabels.container }}, {{ . }}{{ else }}{{ with .CommonLabels.server }}, {{ . }}{{ end }}{{ end }}{{ end }}{{ else }}{{ if eq .CommonLabels.severity "critical" }}Critique{{ else }}Attention{{ end }} : {{ if eq (len .Alerts) 1 }}{{ (index .Alerts 0).Annotations.summary }}{{ else }}{{ .CommonLabels.alertname }} ({{ len .Alerts }}){{ end }}{{ end }}
+      {{- end }}
+      {{ define "surveillance.message" -}}
+      {{ range .Alerts }}{{ if eq .Status "resolved" }}Rétabli, c'était : {{ else }}En cours : {{ end }}{{ .Annotations.summary }}
+      Depuis le {{ (.StartsAt | tz "Europe/Paris").Format "02/01/2006 à 15:04" }}
+      {{ if ne .Status "resolved" }}Que faire : {{ .Annotations.description }}
+      {{ end }}
+      {{ end }}{{ end }}

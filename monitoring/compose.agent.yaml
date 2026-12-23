@@ -1,0 +1,6 @@
+# Overlay of a server that sends its measures and logs to the center.
+services:
+  alloy:
+    volumes:
+      - ./alloy/agent.alloy:/etc/monitoring/alloy/agent.alloy:ro
+      - ${MONITORING_SECRETS}/push-password:/run/secrets/push-password:ro

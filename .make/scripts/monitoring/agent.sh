@@ -10,6 +10,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 require_monitoring monitoring@agent center
+require_distinct_addresses monitoring@agent
 SERVER="${SERVER:-}"
 [[ $SERVER =~ ^[a-z0-9][a-z0-9.-]*$ ]] || die "monitoring@agent : SERVER=<adresse complète> (ex. SERVER=vps-hostinger.$DNS_ZONE)"
 [ "$SERVER" != "$MONITORING_SERVER" ] || die "monitoring@agent : $SERVER est le centre lui-même, déjà surveillé"

@@ -11,8 +11,8 @@ MONITORING_ROLE="${MONITORING_ROLE:-}"
 # the Suite Manager knows it.
 export MONITORING_SERVER="${MONITORING_SERVER:-}"
 # Addresses of the center: Grafana, and the door of the other servers.
-export MONITORING_GRAFANA_HOST="${MONITORING_GRAFANA_HOST:-grafana.$DNS_ZONE}"
-export MONITORING_PUSH_HOST="${MONITORING_PUSH_HOST:-monitoring.$DNS_ZONE}"
+export MONITORING_GRAFANA_HOST="${MONITORING_GRAFANA_HOST:-monitoring.$DNS_ZONE}"
+export MONITORING_PUSH_HOST="${MONITORING_PUSH_HOST:-monitoring-push.$DNS_ZONE}"
 # Addresses tested besides the prod instances, separated by spaces.
 MONITORING_SITES="${MONITORING_SITES:-}"
 # Alerts by e-mail: who receives them, and the account that sends them (its
@@ -57,6 +57,16 @@ require_monitoring () {
     || die "$1 : MONITORING_SERVER invalide dans .env : « $MONITORING_SERVER » (ex. vps-ovh.david-grosskost.fr)"
   [ -z "${2:-}" ] || [ "$MONITORING_ROLE" = "$2" ] \
     || die "$1 : à lancer sur le centre (ici : MONITORING_ROLE=$MONITORING_ROLE)"
+}
+
+# Stops when Grafana and the door of the agents have the same address: the
+# reverse proxy would mix them up. Not in require_monitoring: right after a
+# git pull, the timers go on with what is installed.
+#
+# @param string $1 Command, for the message
+require_distinct_addresses () {
+  [ "${MONITORING_GRAFANA_HOST,,}" != "${MONITORING_PUSH_HOST,,}" ] \
+    || die "$1 : MONITORING_GRAFANA_HOST (Grafana) et MONITORING_PUSH_HOST (envois des agents) ont la même adresse : « $MONITORING_PUSH_HOST ». Il en faut deux : corriger $SETTINGS_FILE, ou y retirer ces deux lignes pour reprendre les adresses par défaut."
 }
 
 # Writes a setting into .env: replaces its line, or adds it.

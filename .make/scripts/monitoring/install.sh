@@ -12,6 +12,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
+require_distinct_addresses monitoring@install
 for cmd in docker openssl curl systemctl sudo; do
   command -v "$cmd" >/dev/null || die "monitoring@install : $cmd introuvable (serveur Linux uniquement)"
 done

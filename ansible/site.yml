@@ -1,0 +1,120 @@
+# The whole installation of a server (make ansible@apply), and its check
+# (make ansible@check). The order is that of docs/reconstruire-le-serveur.md.
+# The names of the plays and tasks are shown to the user: in French, and named
+# after the state they bring.
+- name: Connexion
+  hosts: all
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: Se connecter
+      ansible.builtin.import_tasks: tasks/connexion.yml
+
+    - name: Regarder l'état du serveur
+      ansible.builtin.import_tasks: tasks/etat.yml
+
+- name: Secrets
+  hosts: all
+  gather_facts: false
+  tags: [proxy, server]
+  tasks:
+    - name: Vérifier les secrets nécessaires
+      ansible.builtin.import_tasks: tasks/secrets.yml
+
+- name: Compte d'administration
+  hosts: all
+  gather_facts: false
+  tags: admin
+  tasks:
+    - name: Préparer le compte ubuntu
+      ansible.builtin.import_tasks: tasks/administrateur.yml
+
+    - name: Passer de root à ubuntu
+      ansible.builtin.include_tasks: tasks/administrateur-connexion.yml
+      when: connected_as_root and not ansible_check_mode
+
+- name: Système
+  hosts: all
+  gather_facts: false
+  tags: system
+  tasks:
+    - name: Préparer le système
+      ansible.builtin.import_tasks: tasks/systeme.yml
+
+- name: SSH
+  hosts: all
+  gather_facts: false
+  tags: ssh
+  tasks:
+    - name: Durcir SSH
+      ansible.builtin.import_tasks: tasks/ssh.yml
+
+- name: Pare-feu
+  hosts: all
+  gather_facts: false
+  tags: firewall
+  tasks:
+    - name: Régler le pare-feu
+      ansible.builtin.import_tasks: tasks/pare-feu.yml
+
+- name: Docker
+  hosts: all
+  gather_facts: false
+  tags: docker
+  tasks:
+    - name: Installer Docker
+      ansible.builtin.import_tasks: tasks/docker.yml
+
+- name: Dossiers de /srv et compte deploy
+  hosts: all
+  gather_facts: false
+  tags: srv
+  tasks:
+    - name: Préparer /srv
+      ansible.builtin.import_tasks: tasks/srv.yml
+
+- name: Reverse-proxy
+  hosts: all
+  gather_facts: false
+  tags: proxy
+  tasks:
+    - name: Installer le reverse-proxy
+      ansible.builtin.import_tasks: tasks/reverse-proxy.yml
+
+- name: Sauvegardes, pare-feu SMTP, nettoyage Docker
+  hosts: all
+  gather_facts: false
+  tags: server
+  tasks:
+    - name: Installer ce dépôt
+      ansible.builtin.import_tasks: tasks/serveur.yml
+
+    - name: Comparer les réglages et les dépôts
+      ansible.builtin.import_tasks: tasks/reglages.yml
+
+- name: Surveillance
+  hosts: all
+  gather_facts: false
+  tags: monitoring
+  tasks:
+    - name: Installer la surveillance
+      ansible.builtin.include_tasks: tasks/surveillance.yml
+      when: monitoring_role | length > 0
+
+- name: Copie de secours
+  hosts: all
+  gather_facts: false
+  tags: standby
+  tasks:
+    - name: Installer la copie de secours
+      ansible.builtin.include_tasks: tasks/secours.yml
+      when: standby_host | length > 0 or standby_receive_from | length > 0
+
+- name: Vérification finale
+  hosts: all
+  gather_facts: false
+  tags: verify
+  tasks:
+    - name: Vérifier le serveur
+      ansible.builtin.include_tasks: tasks/verification.yml
+      when: not (server_is_new and ansible_check_mode)

@@ -1,0 +1,141 @@
+# Settings shared by every server. Those of one server: host_vars/<server>.yml.
+# Its secrets, and what is personal (keys, addresses): secrets/<server>.yml.
+
+# The administration user, member of the docker group, with sudo.
+admin_user: ubuntu
+ansible_user: "{{ admin_user }}"
+# Only for a server whose sudo asks for a password (secrets file).
+ansible_become_password: "{{ sudo_password | default('') }}"
+secrets_missing: false
+
+# Public SSH keys of the PCs that administrate the servers (secrets file).
+admin_authorized_keys: []
+
+# --------------------------------------------------------------- the system
+
+# Name of the machine, set on a new server only: restic sorts the backups and
+# the standby copies by it. One per server, in host_vars.
+server_hostname: ""
+# Full update of the system: auto (a new server only), true or false.
+system_upgrade: auto
+# Restart the server when an update asks for it: only if asked for.
+system_reboot: false
+system_packages:
+  - ca-certificates
+  - curl
+  - git
+  - iptables
+  - make
+  - openssh-server
+  - openssl
+  - python3
+  - ufw
+  - unattended-upgrades
+
+# ---------------------------------------------------------------------- SSH
+
+ssh_hardening_file: /etc/ssh/sshd_config.d/10-durcissement.conf
+# The old configuration comes back alone after this time, unless a new
+# connection has succeeded.
+ssh_rollback_seconds: 120
+# Port the new connection is tried on. Changed by the trial only, to fail.
+ssh_confirm_port: "{{ ansible_port | default(22) }}"
+
+# ----------------------------------------------------------------- firewall
+
+# What is opened, and how an existing rule that does the same may be written.
+# SSH first: ufw is only enabled once it is allowed.
+ufw_rules:
+  - rule: OpenSSH
+    same_as: '(OpenSSH|ssh|22|22/tcp)'
+  - rule: 80/tcp
+    same_as: '(80|80/tcp|http|80,443/tcp)'
+  - rule: 443/tcp
+    same_as: '(443|443/tcp|https|80,443/tcp)'
+
+# ------------------------------------------------- Docker, /srv and deploy
+
+# Update Docker on a server that has it: restarts every container.
+docker_upgrade: false
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+docker_daemon:
+  log-driver: json-file
+  log-opts:
+    max-size: 10m
+    max-file: "3"
+
+# The user of the GitHub workflows.
+deploy_user: deploy
+# Public part of the key of the workflows (secrets file). Those of the clients
+# are added by a workflow, and never touched here.
+deploy_authorized_keys: []
+# Whether this server hosts the Suite Manager (installed by its own repository).
+suite_manager: false
+srv_directories:
+  - {name: reverse-proxy, owner: "{{ admin_user }}", when: true}
+  - {name: server, owner: "{{ admin_user }}", when: true}
+  - {name: suitecrm, owner: "{{ deploy_user }}", when: true}
+  - {name: suite-manager, owner: "{{ admin_user }}", when: "{{ suite_manager | bool }}"}
+
+# ------------------------------------------ the reverse proxy and this repository
+
+reverse_proxy_repository: https://github.com/david-grosskost/reverse-proxy.git
+server_repository: https://github.com/david-grosskost/server.git
+repositories_branch: main
+
+# Settings of /srv/reverse-proxy/.env, written once.
+acme_domain: david-grosskost.fr
+acme_email: ""
+# OVH API key of the certificate (secrets file).
+acme_ovh_application_key: ""
+acme_ovh_application_secret: ""
+acme_ovh_consumer_key: ""
+# More lines of that file, for the trial.
+reverse_proxy_extra_settings: {}
+
+# Settings of /srv/server/.env, written once; compared afterwards.
+backup_environments: prod
+# Standby server of the prods of this server; empty: no copy sent.
+standby_host: ""
+standby_every: 60
+server_extra_settings: {}
+
+# Secrets of /srv/server (secrets file). Never replaced on the server.
+restic_password: ""
+healthcheck_backup: ""
+
+server_settings:
+  BACKUP_ENVIRONMENTS: "{{ backup_environments }}"
+  STANDBY_HOST: "{{ standby_host }}"
+  STANDBY_EVERY: "{{ standby_every }}"
+
+# ------------------------------------------ monitoring and standby copies
+
+# center (Grafana, one server only), agent (the others), or empty.
+monitoring_role: ""
+monitoring_server: "{{ ansible_host }}"
+# Center only: addresses tested besides the prods, address of the Suite Manager.
+monitoring_sites: ""
+monitoring_webhook_url: ""
+# Center only (secrets file): who gets the alerts, the Gmail account that sends.
+monitoring_email: ""
+monitoring_smtp_user: "{{ monitoring_email }}"
+monitoring_smtp_password: ""
+healthcheck_monitoring: ""
+# Agent only (secrets file): made on the center by make monitoring@agent.
+monitoring_push_password: ""
+
+healthcheck_standby: ""
+# Servers whose copies this one receives (their machine name), and, in the
+# secrets file, the public key and password of each one's copies.
+standby_receive_from: []
+standby_receive_secrets: {}
+# OVH API key of the failover, on a server that receives (secrets file).
+failover_ovh_application_key: ""
+failover_ovh_application_secret: ""
+failover_ovh_consumer_key: ""

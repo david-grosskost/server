@@ -1,0 +1,26 @@
+# A connection of its own, from the PC: never the one already open.
+- name: Ouvrir une nouvelle connexion en ubuntu
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -i
+      - /root/.ssh/key
+      - -o
+      - IdentitiesOnly=yes
+      - -o
+      - BatchMode=yes
+      - -o
+      - ConnectTimeout=15
+      - -o
+      - ControlPath=none
+      - -o
+      - StrictHostKeyChecking=yes
+      - -p
+      - "{{ ssh_confirm_port }}"
+      - "{{ admin_user }}@{{ ansible_host }}"
+      - "{{ 'true' if sudo_password | default('') else 'sudo -n true' }}"
+  register: new_connection
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false

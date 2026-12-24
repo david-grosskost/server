@@ -17,3 +17,8 @@
 
 # Work folder of make docker@smoke
 /.smoke-docker/
+
+# Secrets of the servers, even encrypted (make ansible@secrets)
+/ansible/secrets/*
+!/ansible/secrets/example.yml
+/ansible/.ansible/

@@ -1,0 +1,77 @@
+# Which user opens the server: "ubuntu" (OVH, or a server already installed),
+# else "root" (new at Hostinger). Then what the rest needs to know about it.
+# Reads only: runs in check mode too.
+- name: Essayer la connexion en ubuntu, puis en root
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -i
+      - /root/.ssh/key
+      - -o
+      - IdentitiesOnly=yes
+      - -o
+      - BatchMode=yes
+      - -o
+      - ConnectTimeout=15
+      - -o
+      - StrictHostKeyChecking=yes
+      - -p
+      - "{{ ansible_port | default(22) }}"
+      - "{{ item }}@{{ ansible_host }}"
+      - "true"
+  loop:
+    - "{{ admin_user }}"
+    - root
+  register: connection_tries
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Le serveur doit accepter la clé SSH
+  ansible.builtin.assert:
+    that: connection_tries.results | selectattr('rc', 'equalto', 0) | list | length > 0
+    fail_msg: >-
+      {{ ansible_host }} n'accepte ni {{ admin_user }} ni root avec cette clé SSH.
+      Réponse : {{ connection_tries.results[0].stderr | default('') | trim }}.
+      Une autre clé : SSH_KEY=<chemin>.
+
+- name: Retenir l'utilisateur de connexion
+  ansible.builtin.set_fact:
+    ansible_user: "{{ admin_user if connection_tries.results[0].rc == 0 else 'root' }}"
+    connected_as_root: "{{ connection_tries.results[0].rc != 0 }}"
+    bilan_remarques: []
+    bilan_a_faire: []
+
+- name: Vérifier que sudo répond
+  ansible.builtin.raw: sudo -n true
+  become: false
+  register: sudo_try
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: not connected_as_root and not sudo_password | default('')
+
+- name: Le compte ubuntu doit pouvoir administrer
+  ansible.builtin.assert:
+    that: sudo_try is skipped or sudo_try.rc == 0
+    fail_msg: >-
+      sudo demande un mot de passe à {{ admin_user }} sur ce serveur : l'écrire sur la ligne
+      sudo_password (make ansible@secrets SERVER={{ inventory_hostname }}).
+
+- name: Lire les caractéristiques du serveur
+  ansible.builtin.setup:
+    gather_subset: ["!all", min, distribution, hardware]
+
+- name: Le serveur doit être sous Ubuntu
+  ansible.builtin.assert:
+    that: ansible_facts['distribution'] == 'Ubuntu'
+    fail_msg: "Ce serveur est sous {{ ansible_facts['distribution'] }} : seul Ubuntu est prévu."
+
+- name: Signaler l'absence de secrets
+  ansible.builtin.set_fact:
+    bilan_remarques: >-
+      {{ bilan_remarques + ['Pas de fichier de secrets pour ce serveur : ce qui en dépend reste non vérifié
+      (make ansible@secrets SERVER=' ~ inventory_hostname ~ ').'] }}
+  when: secrets_missing | bool

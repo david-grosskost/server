@@ -1,0 +1,5 @@
+# The made-up server of the trial (make ansible@smoke): the machine of GitHub.
+all:
+  hosts:
+    vps-essai:
+      ansible_host: 127.0.0.1

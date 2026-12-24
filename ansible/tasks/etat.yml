@@ -1,0 +1,38 @@
+# What is already on the server: decides what may be done. Reads only.
+- name: Chercher ce qui est déjà installé
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop:
+    - /srv/server/.git
+    - /usr/bin/docker
+  register: state_files
+
+- name: Chercher le compte ubuntu
+  ansible.builtin.command: id -u {{ admin_user }}
+  register: state_admin
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Compter les conteneurs qui tournent
+  ansible.builtin.command: docker ps -q
+  register: state_containers
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: state_files.results[1].stat.exists
+
+- name: Retenir l'état du serveur
+  ansible.builtin.set_fact:
+    # New: this repository was never installed on it.
+    server_is_new: "{{ not state_files.results[0].stat.exists }}"
+    docker_present: "{{ state_files.results[1].stat.exists }}"
+    # Docker that does not answer counts as busy: nothing is restarted.
+    containers_running: >-
+      {{ state_files.results[1].stat.exists
+         and (state_containers.rc | default(1) != 0 or state_containers.stdout | trim | length > 0) }}
+    state_admin_exists: "{{ state_admin.rc == 0 or not ansible_check_mode }}"
+    # Runs the scripts. Only a check of a new server has no such user yet.
+    run_user: "{{ admin_user if state_admin.rc == 0 or not ansible_check_mode else 'root' }}"

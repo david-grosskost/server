@@ -1,0 +1,6 @@
+server_hostname: vps-david-grosskost
+suite_manager: true
+monitoring_role: center
+monitoring_sites: suite-manager.david-grosskost.fr
+monitoring_webhook_url: https://suite-manager.david-grosskost.fr/webhooks/grafana
+standby_receive_from: [vps-hostinger]

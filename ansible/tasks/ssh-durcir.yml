@@ -1,0 +1,111 @@
+# Changes the configuration of SSH. A timer of systemd, on the server, puts
+# the old one back: started before the change, stopped only when a new
+# connection has succeeded. It works even if this PC is cut off.
+- name: Garder l'ancienne configuration
+  ansible.builtin.copy:
+    dest: /run/srv-ssh-rollback
+    content: |
+      #!/bin/sh
+      # Written by make ansible@apply: puts the old configuration of SSH back.
+      if [ -f /run/srv-ssh-old.conf ]; then
+        install -m 644 /run/srv-ssh-old.conf {{ ssh_hardening_file }}
+      else
+        rm -f {{ ssh_hardening_file }}
+      fi
+      sshd -t && systemctl reload ssh
+    owner: root
+    group: root
+    mode: "0700"
+  changed_when: false
+
+- name: Regarder si un fichier de durcissement existe déjà
+  ansible.builtin.stat:
+    path: "{{ ssh_hardening_file }}"
+  register: ssh_old_file
+
+- name: Effacer une ancienne copie
+  ansible.builtin.file:
+    path: /run/srv-ssh-old.conf
+    state: absent
+  changed_when: false
+
+- name: Copier le fichier actuel
+  ansible.builtin.copy:
+    remote_src: true
+    src: "{{ ssh_hardening_file }}"
+    dest: /run/srv-ssh-old.conf
+    owner: root
+    group: root
+    mode: "0600"
+  changed_when: false
+  when: ssh_old_file.stat.exists
+
+- name: Oublier un ancien retour programmé
+  ansible.builtin.shell: systemctl stop srv-ssh-rollback.timer; systemctl reset-failed srv-ssh-rollback.service; true # noqa: command-instead-of-module
+  changed_when: false
+
+- name: Programmer le retour automatique
+  ansible.builtin.command: >-
+    systemd-run --unit=srv-ssh-rollback --on-active={{ ssh_rollback_seconds }}
+    --timer-property=AccuracySec=1s /bin/sh /run/srv-ssh-rollback
+  changed_when: false
+
+- name: SSH durci (clés seulement, pas de connexion root)
+  ansible.builtin.copy:
+    dest: "{{ ssh_hardening_file }}"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      PubkeyAuthentication yes
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Vérifier le fichier avant de l'appliquer
+  ansible.builtin.command: sshd -t
+  register: ssh_valid
+  changed_when: false
+  failed_when: false
+
+- name: Remettre l'ancienne configuration si elle est refusée
+  ansible.builtin.command: /bin/sh /run/srv-ssh-rollback
+  changed_when: true
+  when: ssh_valid.rc != 0
+
+- name: La configuration SSH doit être valable
+  ansible.builtin.assert:
+    that: ssh_valid.rc == 0
+    fail_msg: "sshd refuse la nouvelle configuration : {{ ssh_valid.stderr | trim }}. L'ancienne est remise."
+
+# reload, never restart: the open sessions stay.
+- name: SSH rechargé
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+
+- name: Lire la configuration SSH désormais en service
+  ansible.builtin.command: sshd -T
+  register: ssh_after
+  changed_when: false
+
+- name: Essayer une nouvelle connexion
+  ansible.builtin.include_tasks: nouvelle-connexion.yml
+
+- name: La nouvelle connexion doit réussir
+  ansible.builtin.assert:
+    that:
+      - new_connection.rc == 0
+      - "'permitrootlogin no' in ssh_after.stdout | lower"
+      - "'passwordauthentication no' in ssh_after.stdout | lower"
+    fail_msg: >-
+      SSH non confirmé ({{ ssh_reason | default('un autre fichier de /etc/ssh/sshd_config.d est prioritaire', true) }}).
+      L'ancienne configuration revient toute seule dans {{ ssh_rollback_seconds }} secondes au plus :
+      ne rien faire, puis relancer.
+  vars:
+    ssh_reason: "{{ new_connection.stderr | default('') | trim }}"
+
+- name: Annuler le retour automatique
+  ansible.builtin.systemd_service:
+    name: srv-ssh-rollback.timer
+    state: stopped
+  changed_when: false

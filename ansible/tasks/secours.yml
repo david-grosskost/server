@@ -1,5 +1,14 @@
 # The standby copies (docs/secours.md). Two servers trust each other here:
 # what one must give the other stays by hand, and is listed at the end.
+- name: Lire les réglages en service
+  ansible.builtin.import_tasks: env.yml
+
+# That of the .env, even empty, once there is one: no copy is started that
+# the server does not ask for.
+- name: Retenir le serveur de secours
+  ansible.builtin.set_fact:
+    standby_target: "{{ server_env.get('STANDBY_HOST', '') if server_env_present else standby_host }}"
+
 - name: Regarder les secrets de la copie de secours
   ansible.builtin.stat:
     path: "/srv/server/secrets/{{ item }}"
@@ -28,16 +37,16 @@
 # this one in. Opens a session and leaves, as make standby@init does.
 - name: Essayer l'accès au serveur de secours
   ansible.builtin.shell: |
-    cd /srv/server/secrets/standby/{{ standby_host }} && [ -f password ] || exit 1
+    cd /srv/server/secrets/standby/{{ standby_target }} && [ -f password ] || exit 1
     sftp -q -b /dev/null -i ssh-key -o UserKnownHostsFile=known-hosts -o StrictHostKeyChecking=yes \
-      -o BatchMode=yes -o ConnectTimeout=15 "standby-$(hostname -s)@{{ standby_host }}"
+      -o BatchMode=yes -o ConnectTimeout=15 "standby-$(hostname -s)@{{ standby_target }}"
   become: true
   become_user: "{{ run_user }}"
   register: standby_access
   check_mode: false
   changed_when: false
   failed_when: false
-  when: standby_host | length > 0
+  when: standby_target | length > 0
 
 - name: Trier ce qui manque à la copie de secours
   ansible.builtin.set_fact:
@@ -54,7 +63,7 @@
   become_user: "{{ run_user }}"
   loop:
     - path: healthcheck-standby
-      content: "{{ healthcheck_standby if standby_host else '' }}"
+      content: "{{ healthcheck_standby if standby_target else '' }}"
     - path: ovh-dns
       content: "{{ failover_key if standby_receive_from and failover_ovh_consumer_key else '' }}"
   vars:
@@ -79,18 +88,18 @@
 # Makes the key and the password if missing; once the other server lets this
 # one in, makes the repository there if missing. Not an error if it cannot be reached: the rest goes on.
 - name: Préparer les copies envoyées (make standby@init)
-  ansible.builtin.command: make --no-print-directory -C /srv/server standby@init HOST={{ standby_host }}
+  ansible.builtin.command: make --no-print-directory -C /srv/server standby@init HOST={{ standby_target }}
   become: true
   become_user: "{{ run_user }}"
   register: standby_init
   changed_when: "'générée' in standby_init.stdout or 'généré (' in standby_init.stdout or 'secours créé' in standby_init.stdout"
   failed_when: false
-  when: standby_host | length > 0 and not ansible_check_mode
+  when: standby_target | length > 0 and not ansible_check_mode
 
 - name: Retenir si le serveur de secours accepte les copies
   ansible.builtin.set_fact:
     standby_send_ready: >-
-      {{ standby_host | length > 0
+      {{ standby_target | length > 0
          and (standby_access.rc == 0 if ansible_check_mode
               else standby_init.rc == 0 and 'Accès SFTP' in standby_init.stdout) }}
 
@@ -116,14 +125,14 @@
     standby_by_hand: "{{ standby_receive_missing | difference(standby_receive_secrets.keys() | list) }}"
     standby_failed: "{{ standby_init is not skipped and standby_init.rc | default(0) != 0 }}"
     standby_todo:
-      - when: "{{ standby_host | length > 0 and not standby_send_ready and not standby_failed }}"
+      - when: "{{ standby_target | length > 0 and not standby_send_ready and not standby_failed }}"
         text: >-
-          Copie de secours vers {{ standby_host }} : sur {{ standby_host }}, cd /srv/server &&
+          Copie de secours vers {{ standby_target }} : sur {{ standby_target }}, cd /srv/server &&
           make standby@authorize FROM={{ standby_name }}. Il demande la clé publique et le mot de passe : les lire ici
-          avec cat /srv/server/secrets/standby/{{ standby_host }}/ssh-key.pub, puis …/password. Ensuite, relancer.
+          avec cat /srv/server/secrets/standby/{{ standby_target }}/ssh-key.pub, puis …/password. Ensuite, relancer.
       - when: "{{ standby_failed }}"
         text: >-
-          Copie de secours vers {{ standby_host }} : make standby@init a échoué
+          Copie de secours vers {{ standby_target }} : make standby@init a échoué
           ({{ standby_init.stderr_lines | default([]) | first | default('sans message') }}). Corriger, puis relancer.
       - when: "{{ standby_by_hand | length > 0 }}"
         text: >-
@@ -131,5 +140,5 @@
           make standby@authorize FROM=<serveur>, puis make standby@schedule (docs/secours.md).
       - when: "{{ standby_receive_from | length > 0 and not standby_files.results[1].stat.exists and not failover_ovh_consumer_key }}"
         text: "Pouvoir basculer les prods ici : make dns@credentials (docs/secours.md, La clé OVH de la bascule)."
-      - when: "{{ standby_host | length > 0 and not standby_files.results[0].stat.exists and not healthcheck_standby }}"
+      - when: "{{ standby_target | length > 0 and not standby_files.results[0].stat.exists and not healthcheck_standby }}"
         text: "Être prévenu si les copies s'arrêtent : make standby@alert (docs/secours.md, Mise en place)."

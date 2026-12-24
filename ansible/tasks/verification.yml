@@ -53,7 +53,7 @@
     executable: /bin/bash
   environment:
     ROLE: "{{ monitoring_role }}"
-    SENDS: "{{ standby_host }}"
+    SENDS: "{{ standby_target | default(standby_host) }}"
     ACCEPTED: "{{ standby_send_ready | default(true) | string | lower }}"
     RECEIVES: "{{ standby_receive_from | join(', ') }}"
   register: verify_state

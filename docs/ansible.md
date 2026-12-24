@@ -129,7 +129,8 @@ Même lancé par erreur sur un serveur qui tourne, `ansible@apply` :
 - **pare-feu, clés SSH** : ajoute, ne retire jamais. L'inconnu est signalé ;
 - **Docker, système** : ne met rien à jour et ne redémarre rien si un conteneur tourne ;
 - **`/srv`** : ne remplace aucun `.env`, secret, donnée ou sauvegarde, et ne met pas à jour un dépôt
-  déjà là. Les scripts `make …@install` ne sont lancés que s'il manque quelque chose ;
+  déjà là. Le `.env` du serveur l'emporte toujours sur les réglages prévus ici. Les scripts
+  `make …@install` ne sont lancés que s'il manque quelque chose ;
 - **nom de la machine** : changé sur un serveur neuf seulement.
 
 ### Les options

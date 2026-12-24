@@ -1,12 +1,7 @@
 # On a server installed already: what differs from this repository, only told.
 # Nothing is changed: a setting may have been chosen there.
-- name: Lire les réglages du serveur
-  ansible.builtin.command: cat /srv/server/.env
-  register: settings_file
-  check_mode: false
-  changed_when: false
-  failed_when: false
-  no_log: true
+- name: Lire les réglages en service
+  ansible.builtin.import_tasks: env.yml
 
 - name: Signaler les réglages différents
   ansible.builtin.set_fact:
@@ -14,19 +9,13 @@
       {{ bilan_remarques + ['Réglages de /srv/server/.env différents de ansible/host_vars/' ~ inventory_hostname
          ~ '.yml, laissés comme ils sont : ' ~ settings_different | join(' ; ')] }}
   vars:
-    settings_lines: "{{ settings_file.stdout_lines | default([]) | map('trim') | map('replace', '\"', '') | list }}"
     settings_different: >-
       {%- set found = [] -%}
-      {%- for name, value in server_settings.items() -%}
-      {%-   set line = settings_lines | select('match', '^' ~ name ~ '=') | list | last | default('') -%}
-      {%-   if line and line != name ~ '=' ~ value -%}
-      {%-     set _ = found.append(line ~ ' (prévu : ' ~ (value | string or 'vide') ~ ')') -%}
-      {%-   elif not line and value | string -%}
-      {%-     set _ = found.append(name ~ ' absent (prévu : ' ~ value ~ ')') -%}
-      {%-   endif -%}
+      {%- for name, value in server_settings.items() if server_env.get(name, '') != value | string -%}
+      {%-   set _ = found.append(name ~ '=' ~ server_env.get(name, '') ~ ' (prévu : ' ~ (value | string or 'vide') ~ ')') -%}
       {%- endfor -%}
       {{ found }}
-  when: settings_file.rc == 0 and settings_different | length > 0
+  when: server_env_present and settings_different | length > 0
 
 - name: Regarder si les dépôts sont à jour
   ansible.builtin.shell: |

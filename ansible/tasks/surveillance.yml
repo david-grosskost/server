@@ -1,6 +1,9 @@
 # The monitoring (docs/surveillance.md): make monitoring@install does the
 # work. Its secrets are put in place first; its questions are answered from
 # the settings, in its order.
+- name: Lire les réglages en service
+  ansible.builtin.import_tasks: env.yml
+
 - name: Regarder les secrets de la surveillance
   ansible.builtin.stat:
     path: "/srv/server/secrets/{{ item }}"
@@ -25,6 +28,8 @@
     monitoring_missing: >-
       {{ (monitoring_containers | difference(monitoring_state.stdout_lines) | length > 0)
          or (monitoring_state.stdout_lines | select('equalto', 'active') | list | length < monitoring_timers) }}
+    # Another role than planned: somebody's choice, or a mistake here.
+    monitoring_other_role: "{{ server_env.get('MONITORING_ROLE', '') not in ['', monitoring_role] }}"
     # An agent needs the identity made for it on the center.
     monitoring_possible: >-
       {{ monitoring_role == 'center' or monitoring_push_password | length > 0 or monitoring_files.results[1].stat.exists }}
@@ -63,22 +68,36 @@
       when: item.content | length > 0
       no_log: true
 
-# "-" empties a setting, an empty line keeps it: a secret in place is kept.
+# What the .env has already is answered again as it is; "-" leaves a setting
+# empty; an empty line keeps the secret in place.
 - name: Surveillance en marche (make monitoring@install)
   ansible.builtin.command:
     cmd: make --no-print-directory -C /srv/server monitoring@install
     removes: /
     stdin: "{{ (monitoring_answers[monitoring_role] | join('\n')) ~ '\n' }}"
   vars:
+    monitoring_now:
+      server: "{{ server_env.get('MONITORING_SERVER') or monitoring_server }}"
+      sites: "{{ server_env.get('MONITORING_SITES') or monitoring_sites }}"
+      email: "{{ server_env.get('MONITORING_EMAIL') or monitoring_email }}"
+      smtp_user: "{{ server_env.get('MONITORING_SMTP_USER') or monitoring_smtp_user }}"
+      webhook: "{{ server_env.get('MONITORING_WEBHOOK_URL') or monitoring_webhook_url }}"
     monitoring_answers:
       center: >-
-        {{ ['center', monitoring_server, monitoring_sites or '-', monitoring_email or '-']
-           + ([monitoring_smtp_user, ''] if monitoring_email else [])
-           + [monitoring_webhook_url or '-'] }}
-      agent: "{{ ['agent', monitoring_server, ''] }}"
+        {{ ['center', monitoring_now.server, monitoring_now.sites or '-', monitoring_now.email or '-']
+           + ([monitoring_now.smtp_user, ''] if monitoring_now.email else [])
+           + [monitoring_now.webhook or '-'] }}
+      agent: "{{ ['agent', monitoring_now.server, ''] }}"
   become: true
   become_user: "{{ run_user }}"
-  when: monitoring_missing and monitoring_possible
+  when: monitoring_missing and monitoring_possible and not monitoring_other_role
+
+- name: Signaler un autre rôle que celui prévu
+  ansible.builtin.set_fact:
+    bilan_remarques: >-
+      {{ bilan_remarques + ['Surveillance : ce serveur a le rôle ' ~ server_env.MONITORING_ROLE ~ ', pas ' ~ monitoring_role
+         ~ '. Rien changé : corriger ansible/host_vars/' ~ inventory_hostname ~ '.yml, ou le serveur.'] }}
+  when: monitoring_other_role
 
 - name: Rappeler ce qui reste à faire pour la surveillance
   ansible.builtin.set_fact:

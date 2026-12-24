@@ -76,6 +76,11 @@ deploy_user: deploy
 deploy_authorized_keys: []
 # Whether this server hosts the Suite Manager (installed by its own repository).
 suite_manager: false
+srv_directories:
+  - {name: reverse-proxy, owner: "{{ admin_user }}", when: true}
+  - {name: server, owner: "{{ admin_user }}", when: true}
+  - {name: suitecrm, owner: "{{ deploy_user }}", when: true}
+  - {name: suite-manager, owner: "{{ admin_user }}", when: "{{ suite_manager | bool }}"}
 
 # ------------------------------------------ the reverse proxy and this repository
 

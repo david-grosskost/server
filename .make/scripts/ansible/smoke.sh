@@ -303,6 +303,7 @@ title "Second passage, avec des changements faits à la main : rien ne change"
 ssh-keygen -q -t ed25519 -N "" -C cle-de-client -f "$W/client"
 sed 's/^/restrict /' "$W/client.pub" | sudo tee -a /home/deploy/.ssh/authorized_keys >/dev/null
 sudo sed -i 's/^BACKUP_ENVIRONMENTS=.*/BACKUP_ENVIRONMENTS=all/' /srv/server/.env
+sudo chown ubuntu: /srv/suitecrm
 echo "# essai" | sudo tee -a /srv/reverse-proxy/README.md >/dev/null
 started="$(sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.State.StartedAt}}' | sort; systemctl show -P ActiveEnterTimestamp docker)"
 state > "$W/before"
@@ -312,6 +313,8 @@ unchanged again
 same_state before after "le second passage a changé quelque chose"
 has again "BACKUP_ENVIRONMENTS=all (prévu : prod)"
 has again "/srv/reverse-proxy : modifié sur place"
+has again "/srv/suitecrm appartient à ubuntu"
+[ "$(stat -c %U /srv/suitecrm)" = ubuntu ] || fail "propriétaire d'un dossier existant changé"
 [ "$started" = "$(sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.State.StartedAt}}' | sort; systemctl show -P ActiveEnterTimestamp docker)" ] \
   || fail "Docker ou un conteneur a redémarré"
 ok "Rien n'a changé, rien n'a redémarré"
@@ -330,6 +333,16 @@ has check "Règle sudo du compte deploy"
 has check "✘ Nettoyage Docker"
 systemctl is-active -q srv-docker-prune.timer && fail "la vérification a remis un minuteur"
 ok "Les écarts sont vus, rien n'est corrigé"
+
+title "Réparation de la surveillance : les réglages faits à la main restent"
+sudo docker rm -f monitoring-loki >/dev/null
+sudo sed -i 's/^MONITORING_EMAIL=.*/MONITORING_EMAIL=autre@essai.test/' /srv/server/.env
+sudo cat /srv/server/.env | sort > "$W/env-before"
+tool repair ansible@apply ARGS="--tags monitoring"
+sudo cat /srv/server/.env | sort > "$W/env-after"
+same_state env-before env-after "réglages du serveur remplacés"
+sudo docker ps --format '{{.Names}}' | grep -qx monitoring-loki || fail "Loki n'est pas revenu"
+ok "Réparée, .env intact"
 
 title "Aucun secret dans les sorties, ni dans le journal de la machine"
 sudo journalctl --no-pager 2>/dev/null | tee "$W/journal" >/dev/null

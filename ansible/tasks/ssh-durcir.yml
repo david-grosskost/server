@@ -16,6 +16,7 @@
     owner: root
     group: root
     mode: "0700"
+  changed_when: false
 
 - name: Regarder si un fichier de durcissement existe déjà
   ansible.builtin.stat:
@@ -26,6 +27,7 @@
   ansible.builtin.file:
     path: /run/srv-ssh-old.conf
     state: absent
+  changed_when: false
 
 - name: Copier le fichier actuel
   ansible.builtin.copy:
@@ -35,6 +37,7 @@
     owner: root
     group: root
     mode: "0600"
+  changed_when: false
   when: ssh_old_file.stat.exists
 
 - name: Oublier un ancien retour programmé
@@ -45,7 +48,7 @@
   ansible.builtin.command: >-
     systemd-run --unit=srv-ssh-rollback --on-active={{ ssh_rollback_seconds }}
     --timer-property=AccuracySec=1s /bin/sh /run/srv-ssh-rollback
-  changed_when: true
+  changed_when: false
 
 - name: SSH durci (clés seulement, pas de connexion root)
   ansible.builtin.copy:

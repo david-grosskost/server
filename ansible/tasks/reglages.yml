@@ -11,8 +11,13 @@
   vars:
     settings_different: >-
       {%- set found = [] -%}
-      {%- for name, value in server_settings.items() if server_env.get(name, '') != value | string -%}
-      {%-   set _ = found.append(name ~ '=' ~ server_env.get(name, '') ~ ' (prévu : ' ~ (value | string or 'vide') ~ ')') -%}
+      {%- for name, value in server_settings.items() -%}
+      {%-   set default = server_settings_defaults.get(name, '') -%}
+      {%-   set current = server_env.get(name, '') | trim or default -%}
+      {%-   set planned = value | string | trim or default -%}
+      {%-   if current != planned -%}
+      {%-     set _ = found.append(name ~ '=' ~ current ~ ' (prévu : ' ~ (planned or 'vide') ~ ')') -%}
+      {%-   endif -%}
       {%- endfor -%}
       {{ found }}
   when: server_env_present and settings_different | length > 0

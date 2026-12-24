@@ -57,6 +57,11 @@ ufw_rules:
 
 # Update Docker on a server that has it: restarts every container.
 docker_upgrade: false
+# Limit the logs of the containers on a server that runs without
+# /etc/docker/daemon.json: restarts every container (tasks/docker-reglages.yml).
+docker_settings: false
+# The Compose projects whose containers it makes again.
+docker_own_projects: [reverse-proxy, monitoring]
 docker_packages:
   - docker-ce
   - docker-ce-cli
@@ -113,6 +118,11 @@ server_settings:
   BACKUP_ENVIRONMENTS: "{{ backup_environments }}"
   STANDBY_HOST: "{{ standby_host }}"
   STANDBY_EVERY: "{{ standby_every }}"
+# What an empty or missing setting is worth: the defaults of
+# .make/scripts/lib.sh. Not for STANDBY_HOST: empty, no copy.
+server_settings_defaults:
+  BACKUP_ENVIRONMENTS: prod
+  STANDBY_EVERY: "60"
 
 # ------------------------------------------ monitoring and standby copies
 

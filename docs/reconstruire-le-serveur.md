@@ -53,7 +53,7 @@ ssh ubuntu@<nouvelle-adresse>
 sudo apt update && sudo apt full-upgrade -y
 sudo apt install -y git make unattended-upgrades
 sudo dpkg-reconfigure -f noninteractive unattended-upgrades   # mises à jour de sécurité automatiques
-sudo hostnamectl set-hostname vps-david-grosskost
+sudo hostnamectl set-hostname vps-ovh
 ```
 
 ## 3. SSH

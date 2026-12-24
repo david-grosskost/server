@@ -177,8 +177,15 @@ for dir in "$STANDBY_SECRETS_DIR"/*/; do
   hosts+=("${dir##*/}")
 done
 for host in "${hosts[@]}"; do
-  read_repository standby "$host" \
-    || { info "⚠ Copies gardées sur $host illisibles (nouvel essai dans 15 minutes)."; failed=1; }
+  read_repository standby "$host" && continue
+  if [ -f "$cache/standby.$host/read" ]; then
+    info "⚠ Copies gardées sur $host illisibles (nouvel essai dans 15 minutes)."
+    failed=1
+  else
+    # Never read: make standby@init is done here, but the other server has not
+    # let this one in yet (make standby@authorize). Not a failure.
+    info "Copies gardées sur $host : jamais lues. Ce serveur y est-il autorisé ? → make standby@init HOST=$host"
+  fi
 done
 
 # ---------------------------------------------------------------- the measures

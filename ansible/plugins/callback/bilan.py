@@ -3,8 +3,9 @@ change, with --check), what to know, and what is left to do by hand.
 
 - what changed: the names of the tasks that report a change, with the items of
   a loop. A task is therefore named after the state it brings.
-- what to know, what to do: the facts bilan_remarques and bilan_a_faire (lists
-  of sentences), set by the tasks.
+- the state of the server, what to know, what to do: the facts
+  bilan_verification, bilan_remarques and bilan_a_faire (lists of sentences),
+  set by the tasks.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ class CallbackModule(CallbackBase):
         host = result.host.get_name()
         data = result.result
         facts = data.get("ansible_facts") or {}
-        for name in ("bilan_remarques", "bilan_a_faire"):
+        for name in ("bilan_remarques", "bilan_a_faire", "bilan_verification"):
             if name in facts:
                 self.facts.setdefault(host, {})[name] = facts[name]
         if not data.get("changed"):
@@ -75,6 +76,10 @@ class CallbackModule(CallbackBase):
             elif not failed:
                 text = "Aucun écart." if self.check else "Rien à changer : tout était déjà en place."
                 self._display.display(f"\n  {text}", color="green")
+            if facts.get("bilan_verification"):
+                self._display.display("\n  État du serveur", color="cyan")
+                for line in facts["bilan_verification"]:
+                    self._display.display(f"    {line}", color="red" if line.startswith("✘") else None)
             if facts.get("bilan_remarques"):
                 self._list("À savoir", facts["bilan_remarques"], "cyan")
             if facts.get("bilan_a_faire"):

@@ -1,0 +1,104 @@
+# The monitoring (docs/surveillance.md): make monitoring@install does the
+# work. Its secrets are put in place first; its questions are answered from
+# the settings, in its order.
+- name: Regarder les secrets de la surveillance
+  ansible.builtin.stat:
+    path: "/srv/server/secrets/{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop: [monitoring, monitoring/push-password, healthcheck-monitoring]
+  register: monitoring_files
+
+- name: Lire l'état de la surveillance # noqa: risky-shell-pipe
+  ansible.builtin.shell: |
+    docker ps --format {% raw %}'{{.Names}}'{% endraw %} | grep -E '^monitoring-'
+    systemctl is-active srv-monitoring-collect.timer srv-monitoring-backups.timer srv-monitoring-witness.timer
+  args:
+    executable: /bin/bash
+  register: monitoring_state
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Comparer la surveillance avec ce qui est prévu
+  ansible.builtin.set_fact:
+    monitoring_missing: >-
+      {{ (monitoring_containers | difference(monitoring_state.stdout_lines) | length > 0)
+         or (monitoring_state.stdout_lines | select('equalto', 'active') | list | length < monitoring_timers) }}
+    # An agent needs the identity made for it on the center.
+    monitoring_possible: >-
+      {{ monitoring_role == 'center' or monitoring_push_password | length > 0 or monitoring_files.results[1].stat.exists }}
+  vars:
+    monitoring_timers: "{{ 3 if monitoring_role == 'center' else 2 }}"
+    monitoring_containers: >-
+      {{ ['monitoring-alloy', 'monitoring-socket-proxy']
+         + (['monitoring-grafana', 'monitoring-prometheus', 'monitoring-loki'] if monitoring_role == 'center' else []) }}
+
+- name: Déposer les secrets de la surveillance
+  when: not ansible_check_mode
+  become: true
+  become_user: "{{ run_user }}"
+  block:
+    - name: Dossier des secrets de la surveillance
+      ansible.builtin.file:
+        path: /srv/server/secrets/monitoring
+        state: directory
+        mode: "0700"
+      when: not monitoring_files.results[0].stat.exists
+
+    # No end of line: the programs read these files as they are.
+    - name: Secrets de la surveillance déposés
+      ansible.builtin.copy:
+        dest: "/srv/server/secrets/{{ item.path }}"
+        content: "{{ item.content }}"
+        force: false
+        mode: "0600"
+      loop:
+        - path: monitoring/smtp-password
+          content: "{{ monitoring_smtp_password | replace(' ', '') if monitoring_role == 'center' else '' }}"
+        - path: monitoring/push-password
+          content: "{{ monitoring_push_password if monitoring_role == 'agent' else '' }}"
+        - path: healthcheck-monitoring
+          content: "{{ healthcheck_monitoring if monitoring_role == 'center' else '' }}"
+      when: item.content | length > 0
+      no_log: true
+
+# "-" empties a setting, an empty line keeps it: a secret in place is kept.
+- name: Surveillance en marche (make monitoring@install)
+  ansible.builtin.command:
+    cmd: make --no-print-directory -C /srv/server monitoring@install
+    removes: /
+    stdin: "{{ (monitoring_answers[monitoring_role] | join('\n')) ~ '\n' }}"
+  vars:
+    monitoring_answers:
+      center: >-
+        {{ ['center', monitoring_server, monitoring_sites or '-', monitoring_email or '-']
+           + ([monitoring_smtp_user, ''] if monitoring_email else [])
+           + [monitoring_webhook_url or '-'] }}
+      agent: "{{ ['agent', monitoring_server, ''] }}"
+  become: true
+  become_user: "{{ run_user }}"
+  when: monitoring_missing and monitoring_possible
+
+- name: Rappeler ce qui reste à faire pour la surveillance
+  ansible.builtin.set_fact:
+    bilan_a_faire: "{{ bilan_a_faire + (monitoring_todo | selectattr('when') | map(attribute='text') | list) }}"
+  vars:
+    monitoring_center: "{{ monitoring_role == 'center' }}"
+    monitoring_todo:
+      - when: "{{ not monitoring_possible }}"
+        text: >-
+          Surveillance : sur le centre, cd /srv/server && make monitoring@agent SERVER={{ monitoring_server }}.
+          Mettre le mot de passe créé dans les secrets (monitoring_push_password), puis relancer.
+      - when: "{{ monitoring_center and monitoring_missing }}"
+        text: >-
+          Surveillance : copier le mot de passe de Grafana dans le gestionnaire de mots de passe
+          (ssh {{ admin_user }}@{{ ansible_host }} cat /srv/server/secrets/monitoring/grafana-admin-password).
+      - when: "{{ monitoring_center and monitoring_missing }}"
+        text: >-
+          Surveillance, sur ce serveur, dans /srv/server : make monitoring@agent SERVER=<adresse> pour chaque autre
+          serveur ; make monitoring@token pour le Suite Manager ; make monitoring@test, l'e-mail doit arriver.
+      - when: "{{ monitoring_center and not monitoring_files.results[2].stat.exists and healthcheck_monitoring | length == 0 }}"
+        text: >-
+          Être prévenu si ce serveur tombe : créer le contrôle srv-monitoring sur Healthchecks.io, puis, sur le
+          serveur, make monitoring@alert (docs/surveillance.md).

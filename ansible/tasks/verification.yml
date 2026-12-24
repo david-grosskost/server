@@ -1,0 +1,69 @@
+# Step 10 of docs/reconstruire-le-serveur.md. Reads the state and says it in
+# one line each. Only make ansible@apply also starts the two throwaway
+# containers of make firewall@test.
+- name: Essayer le pare-feu SMTP (make firewall@test)
+  ansible.builtin.command: make --no-print-directory -C /srv/server firewall@test
+  become: true
+  become_user: "{{ run_user }}"
+  register: verify_smtp
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Lire l'état final du serveur # noqa: risky-shell-pipe
+  ansible.builtin.shell: |
+    say () { if [ "$1" = 0 ]; then echo "✔ $2"; else echo "✘ $3"; fi; }
+    active () { systemctl is-active -q "$1"; }
+    running () { [ "$(docker inspect -f {% raw %}'{{.State.Running}}'{% endraw %} "$1" 2>/dev/null)" = true ]; }
+
+    sshd -T 2>/dev/null | grep -qix 'permitrootlogin no' && sshd -T 2>/dev/null | grep -qix 'passwordauthentication no'
+    say $? "SSH : clés seulement, pas de connexion root" "SSH : root ou les mots de passe sont acceptés"
+    LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'
+    say $? "Pare-feu : actif" "Pare-feu : inactif"
+    docker info >/dev/null 2>&1
+    say $? "Docker : répond ($(docker version -f {% raw %}'{{.Server.Version}}'{% endraw %} 2>/dev/null))" "Docker : ne répond pas"
+    running reverse-proxy-traefik && running reverse-proxy-crowdsec
+    say $? "Reverse-proxy : en marche" "Reverse-proxy : arrêté (dans /srv/reverse-proxy : make app@logs)"
+    active srv-firewall.service
+    say $? "Pare-feu SMTP : en place" "Pare-feu SMTP : absent (dans /srv/server : make firewall@install)"
+    active srv-backup.timer
+    say $? "Sauvegarde : programmée chaque nuit" "Sauvegarde : pas programmée (dans /srv/server : make backup@schedule)"
+    last="$(find /srv/backups/restic/snapshots -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -n 1 | cut -d. -f1)"
+    hours=$(( ( $(date +%s) - ${last:-0} ) / 3600 ))
+    [ -n "$last" ] && [ "$hours" -lt 30 ]
+    say $? "Dernière sauvegarde : il y a $hours h" "Dernière sauvegarde : $([ -n "$last" ] && echo "il y a $hours h" || echo aucune)"
+    active srv-docker-prune.timer
+    say $? "Nettoyage Docker : programmé chaque dimanche" "Nettoyage Docker : pas programmé (dans /srv/server : make docker@schedule)"
+    if [ -n "$ROLE" ]; then
+      running monitoring-alloy && active srv-monitoring-collect.timer && { [ "$ROLE" != center ] || running monitoring-grafana; }
+      say $? "Surveillance : en marche ($ROLE)" "Surveillance : pas en marche (dans /srv/server : make monitoring@status)"
+    fi
+    if [ -n "$SENDS" ]; then
+      active srv-standby.timer
+      say $? "Copie de secours vers $SENDS : programmée" "Copie de secours vers $SENDS : pas encore en place"
+    fi
+    if [ -n "$RECEIVES" ]; then
+      active srv-standby-prepare.timer
+      say $? "Copies de $RECEIVES : reçues ici" "Copies de $RECEIVES : pas encore reçues ici"
+    fi
+    failed="$(systemctl list-units --failed --no-legend --plain 'srv-*' | awk '{ print $1 }' | paste -sd' ')"
+    [ -z "$failed" ]
+    say $? "Services srv-* : aucun en échec" "Services en échec : $failed (journalctl -u <service>)"
+  args:
+    executable: /bin/bash
+  environment:
+    ROLE: "{{ monitoring_role }}"
+    SENDS: "{{ standby_host }}"
+    RECEIVES: "{{ standby_receive_from | join(', ') }}"
+  register: verify_state
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Résumer
+  ansible.builtin.set_fact:
+    bilan_verification: "{{ verify_state.stdout_lines + ([verify_smtp_line] if not ansible_check_mode else []) }}"
+  vars:
+    verify_smtp_line: >-
+      {{ '✔ Pare-feu SMTP : une démo est refusée, une prod passe' if verify_smtp.rc | default(1) == 0
+         else '✘ Pare-feu SMTP : essai en échec (dans /srv/server : make firewall@test)' }}

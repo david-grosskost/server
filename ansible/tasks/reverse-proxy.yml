@@ -1,0 +1,89 @@
+# Step 8 of docs/reconstruire-le-serveur.md, first half. Its own script does
+# the work (make app@install): here, its settings and secrets are put where it
+# looks for them, so that it asks nothing. What is there is never replaced.
+- name: Regarder ce que contient /srv/reverse-proxy
+  ansible.builtin.stat:
+    path: "/srv/reverse-proxy/{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop: [.git, .env, secrets, secrets/acme-dns.env]
+  register: proxy_files
+
+- name: Lister les conteneurs du reverse-proxy
+  ansible.builtin.command: docker ps --format {% raw %}{{.Names}}{% endraw %} --filter name=^reverse-proxy-
+  register: proxy_containers
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: docker_present or not ansible_check_mode
+
+- name: Dépôt reverse-proxy présent
+  ansible.builtin.command: # noqa: command-instead-of-module
+    argv: [git, clone, --quiet, --branch, "{{ repositories_branch }}", "{{ reverse_proxy_repository }}", /srv/reverse-proxy]
+    creates: /srv/reverse-proxy/.git
+  become: true
+  become_user: "{{ run_user }}"
+
+- name: Déposer les réglages et les secrets du reverse-proxy
+  when: not ansible_check_mode
+  become: true
+  become_user: "{{ run_user }}"
+  block:
+    - name: Réglages du reverse-proxy
+      ansible.builtin.copy:
+        dest: /srv/reverse-proxy/.env
+        content: |
+          APP_ENV=prod
+          ACME_EMAIL={{ acme_email }}
+          ACME_DOMAIN={{ acme_domain }}
+          ACME_DNS_PROVIDER=ovh
+          {% for name, value in reverse_proxy_extra_settings.items() %}
+          {{ name }}={{ value }}
+          {% endfor %}
+        force: false
+        mode: "0644"
+      no_log: true
+
+    - name: Dossiers des secrets du reverse-proxy
+      ansible.builtin.file:
+        path: "/srv/reverse-proxy/{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: secrets, mode: "0755"}
+        - {path: secrets/acme-dns, mode: "0700"}
+      loop_control:
+        label: "{{ item.path }}"
+      when: not proxy_files.results[3].stat.exists
+
+    # As make cert@dns writes them. The last one says the others are complete.
+    - name: Clé OVH du certificat déposée
+      ansible.builtin.copy:
+        dest: "/srv/reverse-proxy/secrets/{{ item.path }}"
+        content: "{{ item.content }}"
+        force: false
+        mode: "0600"
+      loop:
+        - {path: acme-dns/OVH_APPLICATION_KEY, content: "{{ acme_ovh_application_key }}"}
+        - {path: acme-dns/OVH_APPLICATION_SECRET, content: "{{ acme_ovh_application_secret }}"}
+        - {path: acme-dns/OVH_CONSUMER_KEY, content: "{{ acme_ovh_consumer_key }}"}
+        - path: acme-dns.env
+          content: |
+            # provider: ovh
+            # Written by make ansible@apply. Secret values are in secrets/acme-dns/.
+            OVH_ENDPOINT=ovh-eu
+            OVH_APPLICATION_KEY_FILE=/run/secrets/acme-dns/OVH_APPLICATION_KEY
+            OVH_APPLICATION_SECRET_FILE=/run/secrets/acme-dns/OVH_APPLICATION_SECRET
+            OVH_CONSUMER_KEY_FILE=/run/secrets/acme-dns/OVH_CONSUMER_KEY
+      no_log: true
+      when: not proxy_files.results[3].stat.exists
+
+- name: Reverse-proxy en marche (make app@install)
+  ansible.builtin.command:
+    cmd: make --no-print-directory -C /srv/reverse-proxy app@install APP_ENV=prod
+    removes: /
+  become: true
+  become_user: "{{ run_user }}"
+  when: >-
+    ['reverse-proxy-traefik', 'reverse-proxy-crowdsec', 'reverse-proxy-socket-proxy']
+    | difference(proxy_containers.stdout_lines | default([])) | length > 0

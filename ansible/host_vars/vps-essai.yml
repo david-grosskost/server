@@ -1,2 +1,21 @@
-# The made-up server of make ansible@smoke.
+# The made-up server of make ansible@smoke. No real service: the certificate,
+# the mail server and the standby server are made up by the trial.
 server_hostname: vps-essai
+reverse_proxy_repository: /opt/essai/reverse-proxy.git
+server_repository: /opt/essai/server.git
+acme_domain: essai.test
+reverse_proxy_extra_settings:
+  # Nobody listens there: no certificate is asked for.
+  ACME_CA_SERVER: https://127.0.0.1:9/directory
+server_extra_settings:
+  DNS_ZONE: essai.test
+  FIREWALL_TEST_HOST: 10.99.0.2
+  MONITORING_GRAFANA_HOST: monitoring.essai.test
+  MONITORING_PUSH_HOST: monitoring-push.essai.test
+  MONITORING_SMTP_HOST: 10.99.0.2:587
+monitoring_role: center
+monitoring_server: vps-essai.essai.test
+monitoring_sites: site.essai.test
+monitoring_webhook_url: ""
+standby_host: 10.99.0.2
+standby_receive_from: [vps-ami]

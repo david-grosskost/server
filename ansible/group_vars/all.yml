@@ -76,3 +76,61 @@ deploy_user: deploy
 deploy_authorized_keys: []
 # Whether this server hosts the Suite Manager (installed by its own repository).
 suite_manager: false
+
+# ------------------------------------------ the reverse proxy and this repository
+
+reverse_proxy_repository: https://github.com/david-grosskost/reverse-proxy.git
+server_repository: https://github.com/david-grosskost/server.git
+repositories_branch: main
+
+# Settings of /srv/reverse-proxy/.env, written once.
+acme_domain: david-grosskost.fr
+acme_email: ""
+# OVH API key of the certificate (secrets file).
+acme_ovh_application_key: ""
+acme_ovh_application_secret: ""
+acme_ovh_consumer_key: ""
+# More lines of that file, for the trial.
+reverse_proxy_extra_settings: {}
+
+# Settings of /srv/server/.env, written once; compared afterwards.
+backup_environments: prod
+# Standby server of the prods of this server; empty: no copy sent.
+standby_host: ""
+standby_every: 60
+server_extra_settings: {}
+
+# Secrets of /srv/server (secrets file). Never replaced on the server.
+restic_password: ""
+healthcheck_backup: ""
+
+server_settings:
+  BACKUP_ENVIRONMENTS: "{{ backup_environments }}"
+  STANDBY_HOST: "{{ standby_host }}"
+  STANDBY_EVERY: "{{ standby_every }}"
+
+# ------------------------------------------ monitoring and standby copies
+
+# center (Grafana, one server only), agent (the others), or empty.
+monitoring_role: ""
+monitoring_server: "{{ ansible_host }}"
+# Center only: addresses tested besides the prods, address of the Suite Manager.
+monitoring_sites: ""
+monitoring_webhook_url: ""
+# Center only (secrets file): who gets the alerts, the Gmail account that sends.
+monitoring_email: ""
+monitoring_smtp_user: "{{ monitoring_email }}"
+monitoring_smtp_password: ""
+healthcheck_monitoring: ""
+# Agent only (secrets file): made on the center by make monitoring@agent.
+monitoring_push_password: ""
+
+healthcheck_standby: ""
+# Servers whose copies this one receives (their machine name), and, in the
+# secrets file, the public key and password of each one's copies.
+standby_receive_from: []
+standby_receive_secrets: {}
+# OVH API key of the failover, on a server that receives (secrets file).
+failover_ovh_application_key: ""
+failover_ovh_application_secret: ""
+failover_ovh_consumer_key: ""

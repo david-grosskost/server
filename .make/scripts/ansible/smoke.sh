@@ -154,14 +154,149 @@ if [ "$PART" = ssh ]; then
   exit 0
 fi
 
-title "Installation"
-STEPS="--tags admin,system,ssh,firewall,docker,srv"
-tool apply ansible@apply ARGS="$STEPS"
-sudo -u ubuntu docker run --rm busybox:1.37.0 true || fail "ubuntu n'a pas accès à Docker"
+title "Décor : dépôts, secrets et services inventés"
+sudo mkdir -p /opt/essai && sudo chown "$USER": /opt/essai
+sudo git config --system --add safe.directory '*'
+# This very version of the repository, and the reverse proxy as it is, but
+# for the registration of CrowdSec at its online service.
+git init -q --bare -b main /opt/essai/server.git
+git push -q /opt/essai/server.git HEAD:refs/heads/main
+git clone -q https://github.com/david-grosskost/reverse-proxy.git "$W/reverse-proxy"
+sed -i 's|^      COLLECTIONS: .*|&\n      DISABLE_ONLINE_API: "true"|' "$W/reverse-proxy/compose.yaml"
+grep -q DISABLE_ONLINE_API "$W/reverse-proxy/compose.yaml" || fail "décor : compose.yaml du reverse-proxy a changé"
+git -C "$W/reverse-proxy" -c user.name=essai -c user.email=essai@essai.test commit -qam "test: offline"
+git clone -q --bare "$W/reverse-proxy" /opt/essai/reverse-proxy.git
+
+# Outside the machine, in a network namespace: a mail server that only greets,
+# and the SSH of a standby server.
+sudo ip netns add dehors
+sudo ip link add dehors0 type veth peer name dehors1
+sudo ip link set dehors1 netns dehors
+sudo ip addr add 10.99.0.1/24 dev dehors0 && sudo ip link set dehors0 up
+sudo ip netns exec dehors ip addr add 10.99.0.2/24 dev dehors1
+sudo ip netns exec dehors ip link set dehors1 up
+sudo ip netns exec dehors ip link set lo up
+sudo ip netns exec dehors ip route add default via 10.99.0.1
+cat > /opt/essai/mail.py <<'PY'
+import socketserver, time
+class Mail(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.sendall(b"220 essai ESMTP\r\n")
+        time.sleep(5)
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer(("10.99.0.2", 587), Mail).serve_forever()
+PY
+sudo ip netns exec dehors python3 /opt/essai/mail.py >/dev/null 2>&1 &
+ssh-keygen -q -t ed25519 -N "" -f /opt/essai/host-key
+sudo chown root: /opt/essai/host-key
+printf 'Port 22\nListenAddress 10.99.0.2\nHostKey /opt/essai/host-key\nPidFile none\nUsePAM yes\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' > /opt/essai/sshd_config
+sudo ip netns exec dehors /usr/sbin/sshd -D -f /opt/essai/sshd_config >/dev/null 2>&1 &
+# Healthchecks.io: keeps the signals received.
+cat > /opt/essai/pings.py <<'PY'
+import http.server
+class Ping(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        open("/opt/essai/pings", "a").write(self.path + "\n")
+        self.send_response(200); self.end_headers()
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 9998), Ping).serve_forever()
+PY
+python3 /opt/essai/pings.py >/dev/null 2>&1 &
+
+# Every value below is looked for in what is shown and in the journal.
+ssh-keygen -q -t ed25519 -N "" -C github-actions-deploy@essai -f "$W/deploy"
+ssh-keygen -q -t ed25519 -N "" -C "standby vps-ami" -f "$W/ami"
+hidden () { printf 'SECRET%s%s' "$1" "$(openssl rand -hex 12)" | tee -a "$W/hidden"; printf '\n' >> "$W/hidden"; }
+cat > ansible/secrets/clair-essai.yml <<YAML
+admin_authorized_keys: ["$(cat "$SSH_KEY.pub")"]
+deploy_authorized_keys: ["$(cat "$W/deploy.pub")"]
+acme_ovh_application_key: $(hidden a)
+acme_ovh_application_secret: $(hidden b)
+acme_ovh_consumer_key: $(hidden c)
+restic_password: $(hidden d)
+healthcheck_backup: http://127.0.0.1:9998/$(hidden e)
+healthcheck_monitoring: http://127.0.0.1:9998/$(hidden f)
+healthcheck_standby: http://127.0.0.1:9998/$(hidden g)
+monitoring_email: equipe@essai.test
+monitoring_smtp_user: surveillance@essai.test
+monitoring_smtp_password: $(hidden h)
+standby_receive_secrets:
+  vps-ami: {key: "$(cat "$W/ami.pub")", password: $(hidden i)}
+failover_ovh_application_key: $(hidden j)
+failover_ovh_application_secret: $(hidden k)
+failover_ovh_consumer_key: $(hidden l)
+YAML
+hidden vault > "$W/vault-password"
+export ANSIBLE_VAULT_PASSWORD_FILE="$W/vault-password"
+ANSIBLE_EDITOR="cp /ansible/secrets/clair-essai.yml" tool secrets ansible@secrets
+rm ansible/secrets/clair-essai.yml
+head -n 1 ansible/secrets/vps-essai.yml | grep -q 'ANSIBLE_VAULT;' || fail "secrets non chiffrés"
+[ -z "$(git status --porcelain)" ] || fail "les secrets ne sont pas ignorés par Git"
+
+title "Installation complète"
+time tool apply ansible@apply
+! grep '✘' "$W/apply.log" | grep -v 'Copie de secours vers' || fail "vérification finale"
+has apply "make standby@authorize FROM=vps-essai"
+sudo -u ubuntu docker ps >/dev/null || fail "ubuntu n'a pas accès à Docker"
 [ "$(sudo docker info -f '{{.LoggingDriver}}')" = json-file ] || fail "journaux de Docker"
 dpkg -s docker-ce >/dev/null || fail "Docker ne vient pas de son dépôt"
 [ "$(stat -c %U /srv/server /srv/reverse-proxy /srv/suitecrm | paste -sd' ')" = "ubuntu ubuntu deploy" ] || fail "propriétaires de /srv"
+sudo grep -q '^restrict ssh-ed25519 .* github-actions-deploy@essai$' /home/deploy/.ssh/authorized_keys || fail "clé de déploiement"
+sudo -u deploy test -f /srv/server/secrets/restic-password || fail "deploy ne voit pas le mot de passe restic (sauvegarde avant déploiement)"
+! sudo -u deploy cat /srv/server/secrets/restic-password >/dev/null 2>&1 || fail "deploy lit le mot de passe restic"
+sudo -l -U deploy | grep -q instance/forget.sh || fail "règle sudo de deploy"
+readable="$(sudo find /srv -path '*secrets/*' -type f -perm /077 ! -name '*.pub' ! -name known-hosts)"
+[ -z "$readable" ] || fail "secrets lisibles par d'autres : $readable"
+grep -q "SECRETe" /opt/essai/pings || fail "pas de signal de la première sauvegarde"
+[ "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/)" = 404 ] || fail "le reverse-proxy ne répond pas"
+ok "Installé"
 
-title "Second passage : rien ne change"
-tool again ansible@apply ARGS="$STEPS"
+title "L'autre serveur accepte les copies : elles se mettent en place"
+sudo -u ubuntu sh -c 'cd /srv/server/secrets/standby/10.99.0.2 && cat ssh-key.pub password' \
+  | (cd /srv/server && sudo -u ubuntu env STANDBY_NAME=secours make standby@authorize FROM=vps-essai) >/dev/null
+tool standby ansible@apply ARGS="--tags standby,verify"
+! grep '✘' "$W/standby.log" || fail "vérification finale"
+ok "Copies programmées"
+
+title "Second passage, avec des changements faits à la main : rien ne change"
+ssh-keygen -q -t ed25519 -N "" -C cle-de-client -f "$W/client"
+sed 's/^/restrict /' "$W/client.pub" | sudo tee -a /home/deploy/.ssh/authorized_keys >/dev/null
+sudo sed -i 's/^BACKUP_ENVIRONMENTS=.*/BACKUP_ENVIRONMENTS=all/' /srv/server/.env
+echo "# essai" | sudo tee -a /srv/reverse-proxy/README.md >/dev/null
+started="$(sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.State.StartedAt}}' | sort; systemctl show -P ActiveEnterTimestamp docker)"
+state > "$W/before"
+tool again ansible@apply
+state > "$W/after"
 unchanged again
+same_state before after "le second passage a changé quelque chose"
+has again "BACKUP_ENVIRONMENTS=all (prévu : prod)"
+has again "/srv/reverse-proxy : modifié sur place"
+[ "$started" = "$(sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.State.StartedAt}}' | sort; systemctl show -P ActiveEnterTimestamp docker)" ] \
+  || fail "Docker ou un conteneur a redémarré"
+ok "Rien n'a changé, rien n'a redémarré"
+
+title "Vérification d'un serveur installé, avec le Docker de la machine : ne change rien"
+sudo systemctl disable -q --now srv-docker-prune.timer
+sudo rm /etc/sudoers.d/srv-instance-forget
+# The engine of the tool is Docker, as on a PC: built before the comparison.
+export ANSIBLE_ENGINE="$W/docker"
+printf '#!/bin/sh\nexec sudo docker "$@"\n' > "$ANSIBLE_ENGINE" && chmod +x "$ANSIBLE_ENGINE"
+state > "$W/before"
+tool check ansible@check
+state > "$W/after"
+same_state before after "la vérification a changé quelque chose"
+has check "Règle sudo du compte deploy"
+has check "✘ Nettoyage Docker"
+systemctl is-active -q srv-docker-prune.timer && fail "la vérification a remis un minuteur"
+ok "Les écarts sont vus, rien n'est corrigé"
+
+title "Aucun secret dans les sorties, ni dans le journal de la machine"
+sudo journalctl --no-pager 2>/dev/null | tee "$W/journal" >/dev/null
+[ "$(wc -l < "$W/hidden")" -ge 13 ] || fail "décor : secrets d'essai absents de la liste"
+while read -r value; do
+  for file in "$W"/*.log "$W/journal"; do
+    ! grep -qF "$value" "$file" || fail "secret ${value:0:7}… trouvé dans ${file##*/}"
+  done
+done < "$W/hidden"
+ok "Aucun"

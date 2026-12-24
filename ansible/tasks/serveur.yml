@@ -1,0 +1,120 @@
+# Step 8 of docs/reconstruire-le-serveur.md, second half: this repository.
+# make app@install does the work: password and repository of the backups,
+# timers, SMTP firewall, clean-up of Docker. Run only if something is missing.
+- name: Regarder ce que contient /srv/server
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop:
+    - /srv/server/.env
+    - /srv/server/secrets
+    - /srv/server/secrets/restic-password
+    - /srv/server/secrets/healthcheck-backup
+    - /etc/sudoers.d/srv-instance-forget
+  register: server_files
+
+- name: Lire l'état des services de ce dépôt
+  ansible.builtin.command: systemctl is-active {{ item }} # noqa: command-instead-of-module
+  loop:
+    - srv-backup.timer
+    - srv-docker-prune.timer
+    - srv-firewall.service
+  register: server_units
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Dépôt server présent
+  ansible.builtin.command: # noqa: command-instead-of-module
+    argv: [git, clone, --quiet, --branch, "{{ repositories_branch }}", "{{ server_repository }}", /srv/server]
+    creates: /srv/server/.git
+  become: true
+  become_user: "{{ run_user }}"
+
+- name: Déposer les réglages du serveur
+  when: not ansible_check_mode and not server_files.results[0].stat.exists
+  become: true
+  become_user: "{{ run_user }}"
+  block:
+    # Written aside, then put in place: never half-filled.
+    - name: Modèle des réglages
+      ansible.builtin.copy:
+        remote_src: true
+        src: /srv/server/.env.example
+        dest: /srv/server/.env.new
+        mode: "0644"
+
+    - name: Réglages du serveur écrits
+      ansible.builtin.lineinfile:
+        path: /srv/server/.env.new
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+      loop: "{{ server_settings | combine(server_extra_settings) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Réglages du serveur en place
+      ansible.builtin.command:
+        cmd: mv -n /srv/server/.env.new /srv/server/.env
+        creates: /srv/server/.env
+
+- name: Déposer les secrets du serveur
+  when: not ansible_check_mode
+  become: true
+  become_user: "{{ run_user }}"
+  block:
+    # Open to the deploy user, who runs a backup before each deployment; the
+    # files in it are not.
+    - name: Dossier des secrets du serveur
+      ansible.builtin.file:
+        path: /srv/server/secrets
+        state: directory
+        mode: "0755"
+      when: not server_files.results[1].stat.exists
+
+    - name: Secrets du serveur déposés
+      ansible.builtin.copy:
+        dest: "/srv/server/secrets/{{ item.path }}"
+        content: "{{ item.content }}\n"
+        force: false
+        mode: "0600"
+      loop:
+        - {path: restic-password, content: "{{ restic_password }}"}
+        - {path: healthcheck-backup, content: "{{ healthcheck_backup }}"}
+      when: item.content | length > 0
+      no_log: true
+
+# An empty answer to its only possible question: the address of the alert.
+- name: Sauvegardes, pare-feu SMTP et nettoyage Docker en place (make app@install)
+  ansible.builtin.command:
+    cmd: make --no-print-directory -C /srv/server app@install
+    removes: /
+    stdin: "\n"
+  become: true
+  become_user: "{{ run_user }}"
+  when: >-
+    server_units.results | rejectattr('stdout', 'equalto', 'active') | list | length > 0
+    or not server_files.results[2].stat.exists
+
+- name: Règle sudo du compte deploy (make sudo@install)
+  ansible.builtin.command:
+    cmd: make --no-print-directory -C /srv/server sudo@install
+    removes: /
+  become: true
+  become_user: "{{ run_user }}"
+  when: not server_files.results[4].stat.exists
+
+- name: Rappeler ce qui reste à faire pour les sauvegardes
+  ansible.builtin.set_fact:
+    bilan_a_faire: "{{ bilan_a_faire + (server_todo | selectattr('when') | map(attribute='text') | list) }}"
+  vars:
+    server_todo:
+      - when: "{{ not server_files.results[2].stat.exists and restic_password | length == 0 }}"
+        text: >-
+          Copier le mot de passe des sauvegardes, créé sur le serveur, dans le gestionnaire de mots de passe :
+          ssh {{ admin_user }}@{{ ansible_host }} cat /srv/server/secrets/restic-password
+      - when: "{{ not server_files.results[3].stat.exists and healthcheck_backup | length == 0 }}"
+        text: >-
+          Être prévenu si une sauvegarde manque : créer le contrôle srv-backup sur Healthchecks.io,
+          puis, sur le serveur, make backup@alert (docs/sauvegardes.md).

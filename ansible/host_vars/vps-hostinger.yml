@@ -1,3 +1,4 @@
 server_hostname: vps-hostinger
 standby_host: vps-ovh.david-grosskost.fr
+standby_receive_from: [vps-ovh]
 monitoring_role: agent

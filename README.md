@@ -1,17 +1,26 @@
 # server
 
-Administration du serveur qui héberge les projets (`/srv`), à part du code des projets eux-mêmes.
-Pour l'instant : les **sauvegardes** de tout `/srv`, chaque nuit, avec
-[restic](https://restic.net/), et le **pare-feu SMTP** : seules les instances de prod
-peuvent envoyer des e-mails vers l'extérieur. En option, la **surveillance** des serveurs et
-des sites (Grafana), avec ses alertes.
+Ce dépôt fait partie de [la plateforme SuiteCRM](https://github.com/david-grosskost/suite-manager/blob/main/docs/plateforme.md) :
+la page à lire en premier.
+
+Administration des serveurs qui hébergent les projets (`/srv`), à part du code des projets
+eux-mêmes :
+
+- les **sauvegardes** de `/srv`, chaque nuit, avec [restic](https://restic.net/) ;
+- le **pare-feu SMTP** : seules les instances de prod, le Suite Manager et la surveillance
+  peuvent envoyer des e-mails vers l'extérieur ;
+- le **nettoyage** des images Docker, chaque dimanche ;
+- la **copie de secours** des prods vers un autre serveur, et la bascule ;
+- la **surveillance** des serveurs et des sites (Grafana), avec ses alertes.
 
 | Dossier du serveur | Contenu |
 |---|---|
 | `/srv/reverse-proxy` | Traefik, CrowdSec (dépôt `reverse-proxy`) |
 | `/srv/suitecrm/<instance>` | une instance SuiteCRM (démo, prod…), déployée par la CI |
-| `/srv/server` | ce dépôt : scripts de sauvegarde, dumps des bases |
+| `/srv/suite-manager` | le Suite Manager, sur un seul serveur (dépôt `suite-manager`) |
+| `/srv/server` | ce dépôt : scripts, réglages (`.env`), secrets (`secrets/`), dumps des bases |
 | `/srv/backups/restic` | le dépôt restic : les sauvegardes elles-mêmes |
+| `/srv/backups/standby/<serveur>/restic` | les copies de secours reçues d'un autre serveur |
 
 ## Prérequis
 
@@ -35,6 +44,14 @@ mot de passe et dépôt restic (`backup@init`), adresse de l'alerte Healthchecks
 chaque nuit (`backup@schedule`), pare-feu SMTP (`firewall@install`, `firewall@test`) et
 nettoyage des images Docker chaque dimanche (`docker@schedule`). Si un dépôt restic est
 déjà là (reconstruction), il demande son mot de passe au lieu d'en générer un.
+
+Il reste à lancer, selon le serveur :
+
+| Commande | Quand |
+|---|---|
+| `make sudo@install` | le serveur accueille des clients : leur retrait efface aussi leurs sauvegardes ([détail](docs/sauvegardes.md#depuis-les-workflows-github--la-règle-sudo)) |
+| `make standby@init`, puis la suite | il accueille des prods ([Copie de secours](docs/secours.md#mise-en-place)) |
+| `make monitoring@install` | toujours ([Surveillance](docs/surveillance.md#installation)) |
 
 `make` sans argument liste toutes les commandes disponibles.
 

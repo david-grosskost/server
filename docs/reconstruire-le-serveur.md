@@ -3,7 +3,7 @@
 Ce qu'il faut faire pour remonter un VPS neuf jusqu'à des instances SuiteCRM restaurées,
 par exemple après la perte du serveur. Tout ce qui est dans `/srv` vient des dépôts et des
 sauvegardes ; cette page couvre **le reste** : système, utilisateurs, SSH, Docker, pare-feu,
-GitHub et DNS. Relevé de l'existant le 6 novembre 2026.
+GitHub et DNS. Les étapes 1 à 8 servent aussi à préparer un serveur de plus.
 
 | Élément | État actuel |
 |---|---|
@@ -12,7 +12,8 @@ GitHub et DNS. Relevé de l'existant le 6 novembre 2026.
 | SSH | port 22, clés uniquement, pas de connexion `root` |
 | Pare-feu de l'hôte | `ufw` : SSH, 80 et 443 |
 | Docker | Docker CE 29 et Compose 5, du dépôt officiel de Docker ; journaux des conteneurs limités à 3 × 10 Mo |
-| Services `srv-*` | `srv-backup.timer` (sauvegarde, 3 h 30), `srv-firewall` (SMTP sortant), `srv-docker-prune.timer` (nettoyage, dimanche), `srv-monitoring-collect.timer` et `srv-monitoring-witness.timer` (surveillance) |
+| Services `srv-*`, partout | `srv-backup.timer` (sauvegarde, 3 h 30), `srv-firewall` (SMTP sortant), `srv-docker-prune.timer` (nettoyage, dimanche), `srv-monitoring-collect.timer` et `srv-monitoring-backups.timer` (surveillance) |
+| Services `srv-*`, selon le rôle | `srv-monitoring-witness.timer` (centre de la surveillance), `srv-standby.timer` (envoie des copies de secours), `srv-standby-prepare.timer` (en reçoit) |
 
 ## 0. Ce qui doit exister hors du serveur
 
@@ -27,10 +28,10 @@ gestionnaire de mots de passe :
 | L'adresse de signal Healthchecks.io du contrôle `srv-monitoring`, le mot de passe d'application Gmail | témoin extérieur et e-mails de la surveillance |
 | La clé SSH privée de chaque poste | se connecter au serveur |
 
-> **Limite actuelle** : les sauvegardes sont sur le disque du serveur. Si le VPS est
-> perdu, elles le sont aussi : on reconstruit alors le serveur à vide, puis les démos
-> se rechargent avec le workflow Seed. La copie des sauvegardes hors du serveur est le
-> prochain chantier ; une fois en place, l'étape 9 restaure aussi les données.
+> **Limite** : les sauvegardes sont sur le disque du serveur. Si le VPS est perdu, elles le
+> sont aussi. **Les prods, elles, ont une copie sur leur serveur de secours**
+> ([Copie de secours](secours.md)) : commencer par [basculer](secours.md#basculer) dessus,
+> puis reconstruire. Les démos se recréent.
 
 ## 1. Commander le VPS
 
@@ -98,7 +99,7 @@ Se déconnecter et se reconnecter, puis vérifier : `docker ps` sans `sudo`.
 ## 6. `/srv` et l'utilisateur `deploy`
 
 ```bash
-sudo mkdir -p /srv/reverse-proxy /srv/server /srv/suitecrm
+sudo mkdir -p /srv/reverse-proxy /srv/server /srv/suitecrm   # et /srv/suite-manager, s'il l'accueille
 sudo chown ubuntu: /srv/reverse-proxy /srv/server
 sudo adduser --disabled-password --gecos "" deploy
 sudo usermod -aG docker deploy
@@ -120,23 +121,35 @@ sudo chown deploy: /home/deploy/.ssh/authorized_keys && sudo chmod 600 /home/dep
 La partie publique est dans le gestionnaire de mots de passe, ou se recalcule depuis la
 privée (`ssh-keygen -y -f <clé>`). Si elle est perdue : générer une nouvelle paire
 (`ssh-keygen -t ed25519 -C github-actions-deploy@suitecrm-core`), mettre la privée dans
-le secret `DEPLOY_SSH_KEY` et la publique ici.
+le secret `DEPLOY_SSH_KEY` et la publique ici, sur **chaque** serveur : celle du core les
+ouvre tous.
+
+Chaque client a aussi sa propre clé dans ce fichier. Les remettre avec le workflow
+« Autoriser une clé » de suitecrm-core
+([devkit, Clés de déploiement des clients](https://github.com/david-grosskost/suitecrm-devkit/blob/main/docs/workflows.md#clés-de-déploiement-des-clients)).
 
 ## 7. DNS et GitHub, si l'adresse a changé
 
-1. **DNS** (zone OVH) : l'enregistrement `A *.david-grosskost.fr` pointe vers la nouvelle
-   adresse. Pas d'AAAA.
-2. **GitHub**, dépôt suitecrm-core → Settings → Environments → `demo` (et `production`) :
-   - `DEPLOY_HOST` : la nouvelle adresse ;
-   - `DEPLOY_KNOWN_HOSTS` : l'empreinte du nouveau serveur, sinon la CI refuse de s'y
-     connecter. Depuis un poste :
+1. **DNS** (zone OVH), pas d'AAAA :
+   - l'enregistrement du serveur (ex. `vps-ovh.david-grosskost.fr`) pointe vers la nouvelle
+     adresse ;
+   - l'enregistrement `A *.david-grosskost.fr` aussi, pour le VPS OVH ;
+   - l'adresse d'une instance de client est réécrite à son prochain déploiement.
+2. **GitHub**, variables Actions du dépôt suitecrm-core et de chaque dépôt client présent sur
+   ce serveur :
+   - `DEPLOY_KNOWN_HOSTS` : la clé du nouveau serveur, sinon la CI refuse de s'y connecter.
+     Depuis un poste :
 
      ```bash
-     ssh-keyscan -t ed25519 <nouvelle-adresse>
+     ssh-keyscan -t ed25519 <nom-du-serveur>
      ```
 
-Même adresse (VPS réinstallé) : seule `DEPLOY_KNOWN_HOSTS` change, la clé du serveur étant
-nouvelle.
+   - `DEPLOY_HOST` (dans l'environnement `production` ou `staging` pour un client) :
+     seulement si le nom du serveur change.
+3. **Suite Manager** : la même clé sur la fiche du serveur, **Hébergement › Serveurs**.
+
+VPS réinstallé avec la même adresse : la clé du serveur est quand même nouvelle, donc 2 et 3
+restent à faire.
 
 ## 8. Reverse-proxy, puis ce dépôt
 
@@ -153,6 +166,9 @@ anciennes sauvegardes ont été remises dans `/srv/backups/restic` **avant** de 
 elles restent alors lisibles. Sans dépôt existant, un nouveau mot de passe est généré :
 le copier dans le gestionnaire de mots de passe.
 
+Puis `make sudo@install`, et la [copie de secours](secours.md#mise-en-place) si le serveur
+accueille des prods ou reçoit des copies.
+
 La surveillance vient ensuite, une fois le reverse-proxy et le pare-feu SMTP en place :
 
 ```bash
@@ -165,17 +181,18 @@ Suite Manager (voir [Surveillance](surveillance.md#installation)). Les anciennes
 anciens journaux ne sont pas sauvegardés : Grafana repart vide, et `make monitoring@token`
 recrée le jeton.
 
+Le Suite Manager, s'il était sur ce serveur :
+[sa mise en production](https://github.com/david-grosskost/suite-manager/blob/main/docs/production.md).
+
 ## 9. Les instances SuiteCRM
 
-1. **Redéployer** chaque instance depuis GitHub : dépôt suitecrm-core → Actions →
-   **Deploy** → Run workflow, « Use workflow from » sur le tag de la version voulue (ex.
-   `v0.12.2`), environnement `demo`. Le premier déploiement crée l'instance, ses mots de
-   passe, et l'installe.
-2. **Les données** :
-   - une démo : Actions → **Seed** → Run workflow ;
-   - quand une sauvegarde existe hors du serveur : la ramener dans
-     `/srv/backups/restic`, puis `make backup@restore INSTANCE=<instance> SNAPSHOT=<id>`
-     (voir [Sauvegardes](sauvegardes.md)).
+| Instance | Comment la remettre |
+|---|---|
+| Prod reprise par son serveur de secours | [Revenir sur le serveur d'origine](secours.md#revenir-sur-le-serveur-dorigine) |
+| Prod dont la sauvegarde a été remise dans `/srv/backups/restic` | `make backup@restore INSTANCE=<instance> SNAPSHOT=<id>` ([Sauvegardes](sauvegardes.md#restaurer-une-instance)) |
+| Staging d'un client | « Préparer le staging », sur la fiche du client dans le Suite Manager |
+| Démo d'un prospect | la recréer dans le Suite Manager ; ce qui y était saisi est perdu |
+| `demo-core` | dépôt suitecrm-core → Actions → **Deploy** → Run workflow, « Use workflow from » sur le tag de la dernière version, environnement `demo`. Puis **Seed** pour les données de démo |
 
 ## 10. Vérifier
 

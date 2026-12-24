@@ -77,15 +77,14 @@ Sur un serveur où la [surveillance](surveillance.md#les-sauvegardes) est instal
 des sauvegardes et des copies de secours, leur date et leur résultat sont visibles dans le
 Suite Manager, en lecture seule. Une restauration se fait toujours ici, sur le serveur.
 
-Serveur où la surveillance est déjà installée, une fois, avec l'utilisateur du serveur
-(`ubuntu`) :
+La liste est relue après chaque sauvegarde, et au moins deux fois par jour. Pour la relire
+tout de suite, avec l'utilisateur du serveur (`ubuntu`) :
 
 ```bash
-cd /srv/server && git pull --ff-only && make monitoring@update && make monitoring@backups FORCE=1
+cd /srv/server && make monitoring@backups FORCE=1
 ```
 
-La première lecture cherche les prods de chaque sauvegarde : quelques minutes. Sans
-surveillance, rien à faire : les sauvegardes tournent comme avant.
+La première lecture cherche les prods de chaque sauvegarde : quelques minutes.
 
 ## Rétention
 
@@ -219,8 +218,8 @@ est injoignable, la sauvegarde continue (le signal manquant déclenchera l'alert
 
 Les sauvegardes sont sur le même disque que le serveur : elles protègent d'une
 erreur (fichier supprimé, mise à jour ratée, base abîmée), pas de la perte du
-serveur. Les prods ont en plus une [copie régulière sur un autre serveur](secours.md) ;
-une copie de tout le serveur ailleurs (stockage objet) est prévue plus tard.
+serveur. Les prods ont en plus une [copie régulière sur un autre serveur](secours.md). Le
+reste de `/srv` (réglages, Suite Manager) n'en a pas.
 
 ## Vérifier que tout va bien
 

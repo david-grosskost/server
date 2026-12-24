@@ -1,0 +1,213 @@
+# The limit of the logs on a server whose containers run already. A container
+# keeps the settings it was made with: the limit needs the file, a restart of
+# Docker, then new containers. Every site is cut meanwhile: only done when asked
+# for (-e docker_settings=true). Starts again where it stopped.
+- name: Regarder la limite des journaux de chaque conteneur # noqa: risky-shell-pipe
+  ansible.builtin.shell: |
+    docker info >/dev/null 2>&1 || { echo "Docker ne répond pas" >&2; exit 1; }
+    {% raw %}
+    line='{{index .Config.Labels "com.docker.compose.project"}}|{{.Name}}|{{.State.Status}}|{{.HostConfig.AutoRemove}}'
+    line="$line"'|{{.HostConfig.LogConfig.Type}}|{{index .HostConfig.LogConfig.Config "max-size"}}'
+    {% endraw %}
+    docker ps -aq | xargs -r docker inspect -f "$line" 2>/dev/null \
+      | awk -F'|' '$4 == "false" { sub("^/", "", $2); print $1 "|" $2 "|" $3 "|" ($5 == "json-file" && $6 == "" ? "sans" : "avec") }'
+    exit 0
+  args:
+    executable: /bin/bash
+  register: docker_logs
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+# Written, but Docker not restarted since: an earlier run that stopped there.
+- name: Regarder si Docker a démarré avec ses réglages
+  ansible.builtin.shell: |
+    started="$(systemctl show --timestamp=unix -P ActiveEnterTimestamp docker)"
+    [ "$(stat -c %Y /etc/docker/daemon.json)" -gt "${started#@}" ]
+  register: docker_restart_late
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: docker_config.rc == 0
+
+- name: Retenir ce qui manque à la limite des journaux
+  ansible.builtin.set_fact:
+    docker_file_missing: "{{ docker_config.rc != 0 and containers_running }}"
+    docker_restart_missing: >-
+      {{ (docker_config.rc != 0 and containers_running)
+         or (docker_config.rc == 0 and docker_current == docker_daemon and docker_restart_late.rc | default(1) == 0) }}
+    # Only ours: the instances and the Suite Manager are never made again here.
+    docker_recreate: >-
+      {{ docker_own_projects | intersect(docker_unlimited | select('match', '[^|]*[|][^|]*[|]running') | map('split', '|') | map('first') | list)
+         if docker_config.rc != 0 or docker_current == docker_daemon else [] }}
+    docker_unlimited_others: >-
+      {{ docker_unlimited | map('split', '|') | rejectattr(0, 'in', docker_own_projects)
+         | map('select') | map('first') | unique | sort }}
+    docker_running_before: >-
+      {{ docker_logs.stdout_lines | select('match', '[^|]*[|][^|]*[|]running') | map('split', '|') | map(attribute=1) | list }}
+  vars:
+    docker_unlimited: "{{ docker_logs.stdout_lines | select('search', '[|]sans$') | list }}"
+
+- name: Retenir s'il reste quelque chose à faire
+  ansible.builtin.set_fact:
+    docker_limit_missing: "{{ docker_restart_missing or docker_recreate | length > 0 }}"
+
+- name: Donner la commande qui pose la limite des journaux
+  ansible.builtin.set_fact:
+    bilan_remarques: >-
+      {{ bilan_remarques + ['Les journaux des conteneurs ne sont pas tous limités' ~ (' (/etc/docker/daemon.json est absent)' if docker_file_missing else '')
+         ~ '. Rien changé. Pour poser la limite, à un moment calme, car Docker redémarre et tous les sites sont coupés un moment : make ansible@apply SERVER='
+         ~ inventory_hostname ~ ' ARGS="--tags docker -e docker_settings=true"'] }}
+  when: docker_limit_missing and not docker_settings | bool
+
+# Before anything is cut. Reads only.
+- name: Vérifier que rien n'empêche de redémarrer Docker # noqa: risky-shell-pipe
+  ansible.builtin.shell: |
+    [ {{ docker_logs.rc }} = 0 ] || echo "Docker ne répond pas"
+    for unit in srv-backup srv-standby srv-standby-prepare srv-docker-prune; do
+      case "$(systemctl is-active "$unit.service")" in
+        activating|active|deactivating) echo "$unit est en cours : attendre sa fin (journalctl -fu $unit)" ;;
+      esac
+    done
+    case " $RECREATE " in *" reverse-proxy "*)
+      grep -qE '^APP_ENV="?prod"?' /srv/reverse-proxy/.env || echo "/srv/reverse-proxy/.env : APP_ENV=prod absent" ;;
+    esac
+    case " $RECREATE " in *" monitoring "*)
+      grep -qE '^MONITORING_ROLE="?(center|agent)"?' /srv/server/.env || echo "/srv/server/.env : MONITORING_ROLE absent" ;;
+    esac
+    exit 0
+  args:
+    executable: /bin/bash
+  environment:
+    RECREATE: "{{ docker_recreate | join(' ') }}"
+  register: docker_obstacles
+  check_mode: false
+  changed_when: false
+  when: docker_settings | bool and docker_limit_missing
+
+- name: Rien ne doit empêcher de redémarrer Docker
+  ansible.builtin.assert:
+    that: docker_obstacles.stdout | length == 0
+    fail_msg: "Limite des journaux non posée, rien n'a été fait : {{ docker_obstacles.stdout_lines | join(' ; ') }}"
+  when: docker_obstacles is not skipped
+
+- name: Réglages de Docker écrits (journaux limités)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {{ docker_daemon | to_nice_json(indent=2) }}
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+    validate: dockerd --validate --config-file %s
+  when: docker_settings | bool and docker_file_missing
+
+- name: Redémarrer Docker avec ses réglages
+  when: docker_settings | bool and docker_restart_missing
+  block:
+    - name: Docker redémarré avec ses réglages (tous les conteneurs redémarrent)
+      ansible.builtin.systemd_service:
+        name: docker
+        state: restarted
+  rescue:
+    # Without the file just written, Docker starts as it did before.
+    - name: Retirer les réglages que Docker refuse
+      ansible.builtin.file:
+        path: /etc/docker/daemon.json
+        state: absent
+      when: docker_file_missing
+
+    - name: Oublier l'échec de Docker
+      ansible.builtin.command: systemctl reset-failed docker.service # noqa: command-instead-of-module
+      changed_when: true
+
+    - name: Docker relancé comme avant
+      ansible.builtin.systemd_service:
+        name: docker
+        state: restarted
+
+    - name: S'arrêter là
+      ansible.builtin.fail:
+        msg: >-
+          Docker n'a pas redémarré avec ses réglages. Il est relancé{{ ' sans eux, comme avant' if docker_file_missing else '' }}.
+          Son message, sur le serveur : journalctl -u docker -n 50.
+
+- name: Conteneurs du reverse-proxy recréés (make app@restart)
+  ansible.builtin.command:
+    cmd: make --no-print-directory -C /srv/reverse-proxy app@restart
+    removes: /
+  become: true
+  become_user: "{{ run_user }}"
+  when: docker_settings | bool and 'reverse-proxy' in docker_recreate
+
+- name: Conteneurs de la surveillance recréés (make monitoring@update)
+  ansible.builtin.command:
+    cmd: make --no-print-directory -C /srv/server monitoring@update
+    removes: /
+  become: true
+  become_user: "{{ run_user }}"
+  when: docker_settings | bool and 'monitoring' in docker_recreate
+
+# What ran before runs again, the sites included. A minute at most.
+- name: Vérifier que tout est revenu # noqa: risky-shell-pipe
+  ansible.builtin.shell: |
+    {% raw %}
+    line='{{.Name}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}'
+    {% endraw %}
+    problems () {
+      for name in $BEFORE; do
+        [ "$(docker inspect -f {% raw %}'{{.State.Status}}'{% endraw %} "$name" 2>/dev/null)" = running ] || echo "$name ne tourne pas"
+      done
+      for project in $RECREATE; do
+        docker ps -aq --filter "label=com.docker.compose.project=$project" \
+          | xargs -r docker inspect -f "$line" \
+          | awk -v limit="$LIMIT" '$2 " " $3 != limit { print substr($1, 2) " n'"'"'a pas la limite" }'
+      done
+      case " $BEFORE " in *" reverse-proxy-traefik "*)
+        curl -s -m 5 -o /dev/null http://127.0.0.1/ || echo "le reverse-proxy ne répond pas" ;;
+      esac
+      case " $BEFORE " in *" monitoring-alloy "*)
+        systemctl is-active -q srv-monitoring-collect.timer || echo "les minuteurs de la surveillance sont arrêtés" ;;
+      esac
+      case " $BEFORE " in *" monitoring-grafana "*)
+        docker exec monitoring-prometheus wget -q -T 5 -O /dev/null http://grafana:3000/api/health 2>/dev/null || echo "Grafana ne répond pas" ;;
+      esac
+      if [ -f /etc/systemd/system/srv-firewall.service ]; then
+        systemctl is-active -q srv-firewall.service && iptables -S DOCKER-USER | grep -q srv-smtp || echo "le pare-feu SMTP n'est pas en place"
+      fi
+    }
+    end=$((SECONDS + 60))
+    while found="$(problems)"; [ -n "$found" ] && [ "$SECONDS" -lt "$end" ]; do sleep 2; done
+    printf '%s' "$found"
+  args:
+    executable: /bin/bash
+  environment:
+    BEFORE: "{{ docker_running_before | join(' ') }}"
+    RECREATE: "{{ docker_recreate | join(' ') }}"
+    LIMIT: "{{ docker_daemon['log-opts']['max-size'] }} {{ docker_daemon['log-opts']['max-file'] }}"
+  register: docker_back
+  changed_when: false
+  when: docker_settings | bool and docker_limit_missing and not ansible_check_mode
+
+- name: Tout doit être revenu
+  ansible.builtin.assert:
+    that: docker_back.stdout | length == 0
+    fail_msg: "Docker a redémarré, mais : {{ docker_back.stdout_lines | join(' ; ') }}"
+  when: docker_back is not skipped
+
+- name: Dire ce qui est revenu
+  ansible.builtin.set_fact:
+    bilan_verification:
+      - "✔ Conteneurs : les {{ docker_running_before | length }} qui tournaient tournent de nouveau"
+      - "✔ Journaux limités : {{ docker_recreate | join(', ') or 'aucun conteneur à recréer' }}"
+      - "✔ Pare-feu SMTP : en place"
+  when: docker_back is not skipped
+
+- name: Nommer les conteneurs qui restent sans limite
+  ansible.builtin.set_fact:
+    bilan_a_faire: >-
+      {{ bilan_a_faire + ['Journaux encore sans limite, conteneurs non recréés : ' ~ docker_unlimited_others | join(', ')
+         ~ '. La limite viendra à leur prochain déploiement, pour chaque conteneur qu''il recrée :
+      celui dont rien ne change (souvent la base de données) garde ses anciens réglages.'] }}
+  when: docker_settings | bool and docker_unlimited_others | length > 0

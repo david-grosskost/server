@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Tries the installation for real, on the very machine that runs it: only in
 # GitHub Actions, where it is new each time and thrown away. It changes the
-# users, SSH, the firewall and Docker: refused anywhere else. In three
+# users, SSH, the firewall and Docker: refused anywhere else. In four
 # parts, which the CI runs at the same time on as many machines:
 # - ssh: a server that opens as root (Hostinger): its check, the account
 #   ubuntu, the hardening of SSH refused, undone, then done, and ufw;
 # - upgrade: the full update of a new system, long, tried apart;
-# - install: the whole installation, then what must stay as it is.
+# - install: the whole installation, then what must stay as it is;
+# - logs: the whole installation, then the limit of the logs put on it.
 #
-# @usage make ansible@smoke PART=ssh|upgrade|install
+# @usage make ansible@smoke PART=ssh|upgrade|install|logs
 set -euo pipefail
 
 if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
@@ -18,7 +19,7 @@ fi
 
 cd "$(dirname "$0")/../../.."
 PART="${PART:-}"
-case $PART in ssh|upgrade|install) ;; *) printf 'ansible@smoke : PART=ssh, upgrade ou install\n' >&2; exit 1 ;; esac
+case $PART in ssh|upgrade|install|logs) ;; *) printf 'ansible@smoke : PART=ssh, upgrade, install ou logs\n' >&2; exit 1 ;; esac
 W="$RUNNER_TEMP/ansible-smoke"
 mkdir -p "$W"
 export SERVER=vps-essai CONFIRM=vps-essai
@@ -262,6 +263,20 @@ rm ansible/secrets/clair-essai.yml
 head -n 1 ansible/secrets/vps-essai.yml | grep -q 'ANSIBLE_VAULT;' || fail "secrets non chiffrés"
 [ -z "$(git status --porcelain)" ] || fail "les secrets ne sont pas ignorés par Git"
 
+# No made-up secret in what was shown, nor in the journal.
+no_secret () {
+  local value file
+  title "Aucun secret dans les sorties, ni dans le journal de la machine"
+  sudo journalctl --no-pager 2>/dev/null | tee "$W/journal" >/dev/null
+  [ "$(wc -l < "$W/hidden")" -ge 13 ] || fail "décor : secrets d'essai absents de la liste"
+  while read -r value; do
+    for file in "$W"/*.log "$W/journal"; do
+      ! grep -qF "$value" "$file" || fail "secret ${value:0:7}… trouvé dans ${file##*/}"
+    done
+  done < "$W/hidden"
+  ok "Aucun"
+}
+
 title "Installation complète"
 tool apply ansible@apply ARGS="$QUICK"
 wrong () {
@@ -290,7 +305,79 @@ for _ in $(seq 20); do
   sleep 1
 done
 [ "$code" = 200 ] || { site -v || true; sudo ss -ltnp; sudo docker ps -a; fail "Grafana ne répond pas à travers le reverse-proxy (HTTP $code)"; }
+# The first run of the timers, right after the installation: the witness waits
+# for the monitoring, and a standby server that has not said yes is no failure.
+unit_runs () { sudo systemctl start "$1.service" || { sudo journalctl --no-pager -n 30 -u "$1"; fail "$1 en échec"; }; }
+unit_runs srv-monitoring-witness
+grep -q "SECRETf" /opt/essai/pings || fail "pas de signal du témoin de la surveillance"
+sudo -u ubuntu make --no-print-directory -C /srv/server monitoring@backups FORCE=1 2>&1 | tee "$W/backups.log" \
+  || fail "lecture des sauvegardes en échec avant l'accord du serveur de secours"
+has backups "Copies gardées sur 10.99.0.2 : jamais lues"
 ok "Installé"
+
+if [ "$PART" = logs ]; then
+  limits () { sudo docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs sudo docker inspect -f '{{index .HostConfig.LogConfig.Config "max-size"}}/{{index .HostConfig.LogConfig.Config "max-file"}}' | sort -u; }
+  option="--tags docker -e docker_settings=true"
+
+  title "Décor : un serveur installé sans limite des journaux, avec une instance"
+  sudo rm /etc/docker/daemon.json
+  sudo systemctl restart docker
+  sudo -u ubuntu make -C /srv/reverse-proxy app@restart >/dev/null 2>&1 || fail "décor : reverse-proxy"
+  sudo -u ubuntu make -C /srv/server monitoring@update >/dev/null 2>&1 || fail "décor : surveillance"
+  sudo docker run -d --name essai-app --label com.docker.compose.project=essai-client --restart unless-stopped busybox:1.37.0 sleep infinity >/dev/null
+  instance="$(sudo docker inspect -f '{{.Id}}' essai-app)"
+  [ "$(limits reverse-proxy) $(limits monitoring)" = "/ /" ] || fail "décor : la limite est encore là"
+
+  title "Sans l'option : signalé, rien ne bouge"
+  state > "$W/before"
+  tool without ansible@apply ARGS="--tags docker"
+  tool foresee ansible@check ARGS="$option"
+  state > "$W/after"
+  unchanged without
+  has without 'make ansible@apply SERVER=vps-essai ARGS="--tags docker -e docker_settings=true"'
+  has foresee "Réglages de Docker écrits (journaux limités)"
+  has foresee "Docker redémarré avec ses réglages"
+  has foresee "make app@restart"
+  has foresee "make monitoring@update"
+  has foresee "conteneurs non recréés : essai-client"
+  same_state before after "sans l'option, ou en vérification, quelque chose a changé"
+  ok "Rien n'a bougé, la vérification annonce tout"
+
+  title "Une sauvegarde en cours : refusé"
+  sudo mkdir -p /run/systemd/system/srv-backup.service.d
+  printf '[Service]\nExecStartPre=/bin/sleep 300\n' | sudo tee /run/systemd/system/srv-backup.service.d/essai.conf >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl start --no-block srv-backup.service
+  sleep 1
+  ! tool busy ansible@apply ARGS="$option" || fail "Docker redémarré pendant une sauvegarde"
+  has busy "srv-backup est en cours"
+  sudo test ! -e /etc/docker/daemon.json || fail "réglages écrits malgré le refus"
+  sudo systemctl stop srv-backup.service
+  sudo rm /run/systemd/system/srv-backup.service.d/essai.conf
+  sudo systemctl daemon-reload
+  ok "Refusé, rien d'écrit"
+
+  title "Avec l'option : la limite est posée"
+  tool limit ansible@apply ARGS="$option"
+  has limit "conteneurs non recréés : essai-client"
+  [ "$(limits reverse-proxy) $(limits monitoring)" = "10m/3 10m/3" ] || fail "limite des journaux absente"
+  [ "$(sudo docker inspect -f '{{.Id}} {{.State.Status}}' essai-app)" = "$instance running" ] || fail "l'instance a été recréée, ou ne tourne plus"
+  site -f -o /dev/null || fail "Grafana ne répond plus à travers le reverse-proxy"
+  sudo -u ubuntu make --no-print-directory -C /srv/server firewall@test || fail "pare-feu SMTP"
+  unit_runs srv-monitoring-witness
+  [ -z "$(systemctl list-units --failed --no-legend --plain 'srv-*')" ] || fail "un service est en échec"
+  ok "Posée, l'instance est restée la même"
+
+  title "Second passage, avec l'option : rien ne change"
+  state > "$W/before"
+  tool again ansible@apply ARGS="$option"
+  state > "$W/after"
+  unchanged again
+  same_state before after "le second passage a changé quelque chose"
+  ok "Rien n'a changé"
+  no_secret
+  exit 0
+fi
 
 title "L'autre serveur accepte les copies : elles se mettent en place"
 sudo -u ubuntu sh -c 'cd /srv/server/secrets/standby/10.99.0.2 && cat ssh-key.pub password' \
@@ -302,7 +389,7 @@ ok "Copies programmées"
 title "Second passage, avec des changements faits à la main : rien ne change"
 ssh-keygen -q -t ed25519 -N "" -C cle-de-client -f "$W/client"
 sed 's/^/restrict /' "$W/client.pub" | sudo tee -a /home/deploy/.ssh/authorized_keys >/dev/null
-sudo sed -i 's/^BACKUP_ENVIRONMENTS=.*/BACKUP_ENVIRONMENTS=all/' /srv/server/.env
+sudo sed -i 's/^BACKUP_ENVIRONMENTS=.*/BACKUP_ENVIRONMENTS=all/; s/^STANDBY_EVERY=.*/STANDBY_EVERY=/' /srv/server/.env
 sudo chown ubuntu: /srv/suitecrm
 echo "# essai" | sudo tee -a /srv/reverse-proxy/README.md >/dev/null
 started="$(sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.State.StartedAt}}' | sort; systemctl show -P ActiveEnterTimestamp docker)"
@@ -312,6 +399,7 @@ state > "$W/after"
 unchanged again
 same_state before after "le second passage a changé quelque chose"
 has again "BACKUP_ENVIRONMENTS=all (prévu : prod)"
+! grep -q "STANDBY_EVERY=" "$W/again.log" || fail "réglage vide signalé, alors qu'il vaut sa valeur par défaut"
 has again "/srv/reverse-proxy : modifié sur place"
 has again "/srv/suitecrm appartient à ubuntu"
 [ "$(stat -c %U /srv/suitecrm)" = ubuntu ] || fail "propriétaire d'un dossier existant changé"
@@ -322,6 +410,7 @@ ok "Rien n'a changé, rien n'a redémarré"
 title "Vérification d'un serveur installé, avec le Docker de la machine : ne change rien"
 sudo systemctl disable -q --now srv-docker-prune.timer
 sudo rm /etc/sudoers.d/srv-instance-forget
+sudo sed -i '/^BACKUP_ENVIRONMENTS=/d; s/^STANDBY_HOST=.*/STANDBY_HOST=/' /srv/server/.env
 # The engine of the tool is Docker, as on a PC: built before the comparison.
 export ANSIBLE_ENGINE="$W/docker"
 printf '#!/bin/sh\nexec sudo docker "$@"\n' > "$ANSIBLE_ENGINE" && chmod +x "$ANSIBLE_ENGINE"
@@ -331,6 +420,8 @@ state > "$W/after"
 same_state before after "la vérification a changé quelque chose"
 has check "Règle sudo du compte deploy"
 has check "✘ Nettoyage Docker"
+has check "STANDBY_HOST= (prévu : 10.99.0.2)"
+! grep -qE "BACKUP_ENVIRONMENTS=|STANDBY_EVERY=" "$W/check.log" || fail "réglage absent signalé, alors qu'il vaut sa valeur par défaut"
 systemctl is-active -q srv-docker-prune.timer && fail "la vérification a remis un minuteur"
 ok "Les écarts sont vus, rien n'est corrigé"
 
@@ -344,12 +435,4 @@ same_state env-before env-after "réglages du serveur remplacés"
 sudo docker ps --format '{{.Names}}' | grep -qx monitoring-loki || fail "Loki n'est pas revenu"
 ok "Réparée, .env intact"
 
-title "Aucun secret dans les sorties, ni dans le journal de la machine"
-sudo journalctl --no-pager 2>/dev/null | tee "$W/journal" >/dev/null
-[ "$(wc -l < "$W/hidden")" -ge 13 ] || fail "décor : secrets d'essai absents de la liste"
-while read -r value; do
-  for file in "$W"/*.log "$W/journal"; do
-    ! grep -qF "$value" "$file" || fail "secret ${value:0:7}… trouvé dans ${file##*/}"
-  done
-done < "$W/hidden"
-ok "Aucun"
+no_secret

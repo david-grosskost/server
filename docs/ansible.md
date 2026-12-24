@@ -38,7 +38,7 @@ Sans fichier de secrets, la vérification marche aussi. À la fin, un bilan :
 |---|---|
 | **Écarts** | ce que `ansible@apply` corrigerait. « Aucun écart » : tout est comme prévu |
 | **État du serveur** | une ligne par service : ✔ en ordre, ✘ à regarder |
-| **À savoir** | ce qui diffère mais qui n'est **jamais** changé tout seul : clé ou règle de pare-feu inconnue, réglage différent, dépôt pas à jour, redémarrage attendu |
+| **À savoir** | ce qui diffère mais qui n'est **jamais** changé tout seul : clé ou règle de pare-feu inconnue, réglage différent (un réglage vide vaut sa valeur par défaut), dépôt pas à jour, redémarrage attendu |
 | **Reste à faire à la main** | avec la commande exacte |
 
 Un écart n'est pas toujours une erreur du serveur : le réglage prévu (`ansible/host_vars/`) peut être
@@ -109,7 +109,7 @@ trouver sa valeur.
 | 2. Système | oui. Mise à jour complète : serveur neuf seulement. Redémarrage : à la main |
 | 3. SSH | oui, avec retour automatique |
 | 4. Pare-feu de l'hôte | oui |
-| 5. Docker | oui. Déjà installé : ni mis à jour, ni redémarré |
+| 5. Docker | oui. Déjà installé : ni mis à jour, ni redémarré. Limite des journaux absente : [une option](#poser-la-limite-des-journaux-de-docker) |
 | 6. `/srv` et `deploy` | oui, avec la clé de suitecrm-core. Clés des clients : workflow « Autoriser une clé » |
 | 7. DNS et GitHub | non |
 | 8. Reverse-proxy et ce dépôt | oui, avec sauvegardes, pare-feu SMTP, nettoyage Docker, règle `sudo` |
@@ -127,7 +127,8 @@ Même lancé par erreur sur un serveur qui tourne, `ansible@apply` :
   toute seule après 2 minutes, sauf si une nouvelle connexion a réussi entre-temps. Les sessions
   ouvertes ne sont pas coupées ;
 - **pare-feu, clés SSH** : ajoute, ne retire jamais. L'inconnu est signalé ;
-- **Docker, système** : ne met rien à jour et ne redémarre rien si un conteneur tourne ;
+- **Docker, système** : sans [option](#les-options), ne met rien à jour et ne redémarre rien si un
+  conteneur tourne ;
 - **`/srv`** : ne remplace aucun `.env`, secret, donnée ou sauvegarde, et ne met pas à jour un dépôt
   déjà là. Le `.env` du serveur l'emporte toujours sur les réglages prévus ici. Les scripts
   `make …@install` ne sont lancés que s'il manque quelque chose ;
@@ -140,9 +141,36 @@ Même lancé par erreur sur un serveur qui tourne, `ansible@apply` :
 | Option | Effet |
 |---|---|
 | `ARGS="-e docker_upgrade=true"` | met Docker à jour : **tous les conteneurs redémarrent** |
+| `ARGS="--tags docker -e docker_settings=true"` | limite les journaux des conteneurs, si `/etc/docker/daemon.json` est absent : **tous les conteneurs redémarrent** (voir plus bas) |
 | `ARGS="-e system_upgrade=true"` | met tout le système à jour, Docker compris |
 | `ARGS="-e system_reboot=true"` | redémarre le serveur, si une mise à jour l'attend |
 | `ARGS="--tags ssh"` | une seule partie : `admin`, `system`, `ssh`, `firewall`, `docker`, `srv`, `proxy`, `server`, `monitoring`, `standby`, `verify` |
+
+### Poser la limite des journaux de Docker
+
+Sans `/etc/docker/daemon.json`, les journaux des conteneurs grossissent sans limite et peuvent finir
+par remplir le disque. Le bilan le signale. Pour poser la limite (3 fichiers de 10 Mo par conteneur),
+d'abord voir, puis faire, à un moment calme :
+
+```bash
+make ansible@check SERVER=vps-hostinger ARGS="--tags docker -e docker_settings=true"
+make ansible@apply SERVER=vps-hostinger ARGS="--tags docker -e docker_settings=true"
+```
+
+1. Refus, sans rien toucher, si une sauvegarde, une copie de secours ou un nettoyage est en cours. Un
+   déploiement, lui, n'est pas détecté : ne pas en lancer pendant ce temps.
+2. Le fichier est écrit, seulement s'il est absent, puis Docker redémarre : **tous les sites sont
+   coupés** un moment. Si Docker refuse le fichier, il est retiré et Docker repart comme avant.
+3. Un conteneur garde les réglages qu'il avait à sa création : ceux du reverse-proxy
+   (`make app@restart`) et de la surveillance (`make monitoring@update`) sont donc recréés, avec la
+   version de ces dépôts présente sur le serveur. Les sites sont coupés une seconde fois, brièvement.
+4. Tout ce qui tournait doit tourner de nouveau, avec le pare-feu SMTP : c'est vérifié.
+
+Les instances SuiteCRM et le Suite Manager redémarrent, mais ne sont **jamais recréés** : le bilan les
+nomme. La limite leur vient au prochain déploiement, pour chaque conteneur qu'il recrée. Celui dont
+rien ne change, souvent la base de données, garde ses anciens réglages.
+
+Interrompu : relancer la même commande, qui reprend où il faut.
 
 Autre clé SSH que celle de `~/.ssh` : `SSH_KEY=<chemin> make ansible@check SERVER=…`
 
@@ -177,7 +205,9 @@ modules fournis avec Ansible.
 
 À chaque pull request qui touche ces fichiers, GitHub Actions installe pour de vrai une machine
 Ubuntu 26.04 jetable (`make ansible@smoke`) : installation, second passage sans changement,
-vérification qui ne modifie rien, retour automatique de SSH, secrets absents des journaux.
+vérification qui ne modifie rien, retour automatique de SSH, limite des journaux de Docker, secrets
+absents des journaux. La connexion depuis Windows à de vrais serveurs a été essayée à la main, avec
+`ansible@check` : elle marche.
 **Non essayés**, car il faudrait de vrais services : le certificat Let's Encrypt et l'API OVH, l'envoi
 d'un e-mail, Healthchecks.io (remplacé par un faux), le rôle `agent` de la surveillance, le
 redémarrage du serveur, et la mise à jour de Docker (`docker_upgrade`).

@@ -95,6 +95,10 @@
   changed_when: false
   failed_when: false
 
+- name: Retenir les réglages de Docker
+  ansible.builtin.set_fact:
+    docker_current: "{{ docker_config.stdout | default('{}', true) | from_json if docker_config.rc == 0 else {} }}"
+
 - name: Signaler ce qui n'est pas changé dans Docker
   ansible.builtin.set_fact:
     bilan_remarques: "{{ bilan_remarques + (docker_notes | selectattr('when') | map(attribute='text') | list) }}"
@@ -102,10 +106,9 @@
     docker_notes:
       - when: "{{ docker_present and docker_version.rc != 0 }}"
         text: Docker ne vient pas de son dépôt officiel (paquet docker-ce absent). Laissé comme il est.
-      - when: "{{ docker_config.rc != 0 and containers_running }}"
-        text: >-
-          /etc/docker/daemon.json est absent : les journaux des conteneurs ne sont pas limités. Pas changé, car il
-          faudrait redémarrer Docker et tous les sites (voir docs/reconstruire-le-serveur.md, étape 5).
       - when: "{{ docker_config.rc == 0 and docker_current != docker_daemon }}"
         text: "/etc/docker/daemon.json a d'autres réglages que ceux prévus. Laissé comme il est."
-    docker_current: "{{ docker_config.stdout | default('{}', true) | from_json if docker_config.rc == 0 else {} }}"
+
+- name: Limiter les journaux des conteneurs
+  ansible.builtin.include_tasks: docker-reglages.yml
+  when: docker_present

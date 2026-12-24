@@ -39,7 +39,7 @@
       say $? "Surveillance : en marche ($ROLE)" "Surveillance : pas en marche (dans /srv/server : make monitoring@status)"
     fi
     if [ -n "$SENDS" ]; then
-      active srv-standby.timer
+      active srv-standby.timer && [ "$ACCEPTED" = true ]
       say $? "Copie de secours vers $SENDS : programmée" "Copie de secours vers $SENDS : pas encore en place"
     fi
     if [ -n "$RECEIVES" ]; then
@@ -54,6 +54,7 @@
   environment:
     ROLE: "{{ monitoring_role }}"
     SENDS: "{{ standby_host }}"
+    ACCEPTED: "{{ standby_send_ready | default(true) | string | lower }}"
     RECEIVES: "{{ standby_receive_from | join(', ') }}"
   register: verify_state
   check_mode: false

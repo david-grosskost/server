@@ -24,9 +24,23 @@
   loop: "{{ standby_receive_from }}"
   register: standby_senders
 
+# The timer alone proves nothing: it may be there before the other server lets
+# this one in. Opens a session and leaves, as make standby@init does.
+- name: Essayer l'accès au serveur de secours
+  ansible.builtin.shell: |
+    cd /srv/server/secrets/standby/{{ standby_host }} && [ -f password ] || exit 1
+    sftp -q -b /dev/null -i ssh-key -o UserKnownHostsFile=known-hosts -o StrictHostKeyChecking=yes \
+      -o BatchMode=yes -o ConnectTimeout=15 "standby-$(hostname -s)@{{ standby_host }}"
+  become: true
+  become_user: "{{ run_user }}"
+  register: standby_access
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: standby_host | length > 0
+
 - name: Trier ce qui manque à la copie de secours
   ansible.builtin.set_fact:
-    standby_send_missing: "{{ standby_host | length > 0 and standby_units.results[0].stdout != 'active' }}"
     standby_receive_missing: >-
       {{ standby_senders.results | rejectattr('stat.exists') | map(attribute='item') | list }}
 
@@ -62,8 +76,8 @@
   loop: "{{ standby_receive_missing | intersect(standby_receive_secrets.keys() | list) }}"
   no_log: true
 
-# Makes the key and the password, then says whether the other server lets
-# this one in. Not an error if it cannot be reached: the rest goes on.
+# Makes the key and the password if missing; once the other server lets this
+# one in, makes the repository there if missing. Not an error if it cannot be reached: the rest goes on.
 - name: Préparer les copies envoyées (make standby@init)
   ansible.builtin.command: make --no-print-directory -C /srv/server standby@init HOST={{ standby_host }}
   become: true
@@ -71,12 +85,14 @@
   register: standby_init
   changed_when: "'générée' in standby_init.stdout or 'généré (' in standby_init.stdout or 'secours créé' in standby_init.stdout"
   failed_when: false
-  when: standby_send_missing and not ansible_check_mode
+  when: standby_host | length > 0 and not ansible_check_mode
 
 - name: Retenir si le serveur de secours accepte les copies
   ansible.builtin.set_fact:
     standby_send_ready: >-
-      {{ standby_init is not skipped and standby_init.rc | default(1) == 0 and 'Accès SFTP' in standby_init.stdout | default('') }}
+      {{ standby_host | length > 0
+         and (standby_access.rc == 0 if ansible_check_mode
+              else standby_init.rc == 0 and 'Accès SFTP' in standby_init.stdout) }}
 
 - name: Copies de secours programmées (make standby@schedule)
   ansible.builtin.command:
@@ -85,7 +101,7 @@
   become: true
   become_user: "{{ run_user }}"
   when: >-
-    (standby_send_missing and (standby_send_ready or ansible_check_mode))
+    (standby_units.results[0].stdout != 'active' and standby_send_ready)
     or (standby_units.results[1].stdout != 'active' and standby_receive_ready | length > 0)
   vars:
     standby_receive_ready: >-
@@ -100,7 +116,7 @@
     standby_by_hand: "{{ standby_receive_missing | difference(standby_receive_secrets.keys() | list) }}"
     standby_failed: "{{ standby_init is not skipped and standby_init.rc | default(0) != 0 }}"
     standby_todo:
-      - when: "{{ standby_send_missing and not standby_send_ready and not standby_failed }}"
+      - when: "{{ standby_host | length > 0 and not standby_send_ready and not standby_failed }}"
         text: >-
           Copie de secours vers {{ standby_host }} : sur {{ standby_host }}, cd /srv/server &&
           make standby@authorize FROM={{ standby_name }}. Il demande la clé publique et le mot de passe : les lire ici

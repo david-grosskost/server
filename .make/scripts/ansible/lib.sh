@@ -83,7 +83,7 @@ ssh_key () {
   while read -r file; do
     file="${file/#\~/$HOME}"
     [ -f "$file" ] && { printf '%s\n' "$file"; return 0; }
-  done < <(ssh -G "$1" | sed -n 's/^identityfile //p')
+  done < <(ssh -G "$1" 2>/dev/null | sed -n 's/^identityfile //p')
   die "ansible : aucune clé SSH trouvée → SSH_KEY=<chemin de la clé privée>"
 }
 

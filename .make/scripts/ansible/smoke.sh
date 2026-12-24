@@ -57,7 +57,7 @@ state () {
   getent passwd; getent group
   sudo ufw show added 2>/dev/null || true
   sudo iptables -S 2>/dev/null || true
-  sudo systemctl list-unit-files --no-pager --no-legend | sort
+  sudo systemctl list-unit-files --no-pager --no-legend | grep -v transient | sort
   hostname
   ! command -v docker >/dev/null || sudo docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.CreatedAt}}' | sort
 }

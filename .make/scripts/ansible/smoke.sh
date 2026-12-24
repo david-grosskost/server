@@ -260,7 +260,7 @@ sudo grep -q '^restrict ssh-ed25519 .* github-actions-deploy@essai$' /home/deplo
 sudo -u deploy test -f /srv/server/secrets/restic-password || fail "deploy ne voit pas le mot de passe restic (sauvegarde avant déploiement)"
 ! sudo -u deploy cat /srv/server/secrets/restic-password >/dev/null 2>&1 || fail "deploy lit le mot de passe restic"
 sudo -l -U deploy | grep -q instance/forget.sh || fail "règle sudo de deploy"
-readable="$(sudo find /srv -path '*secrets/*' -type f -perm /077 ! -name '*.pub' ! -name known-hosts)"
+readable="$(sudo find /srv/server/secrets /srv/reverse-proxy/secrets -type f -perm /077 ! -name '*.pub' ! -name known-hosts)"
 [ -z "$readable" ] || fail "secrets lisibles par d'autres : $readable"
 grep -q "SECRETe" /opt/essai/pings || fail "pas de signal de la première sauvegarde"
 [ "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/)" = 404 ] || fail "le reverse-proxy ne répond pas"

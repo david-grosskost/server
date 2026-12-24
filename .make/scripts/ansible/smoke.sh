@@ -179,6 +179,16 @@ git push -q /opt/essai/server.git HEAD:refs/heads/main
 git clone -q https://github.com/david-grosskost/reverse-proxy.git "$W/reverse-proxy"
 sed -i 's|^      COLLECTIONS: .*|&\n      DISABLE_ONLINE_API: "true"|' "$W/reverse-proxy/compose.yaml"
 grep -q DISABLE_ONLINE_API "$W/reverse-proxy/compose.yaml" || fail "décor : compose.yaml du reverse-proxy a changé"
+# A certificate made here, in place of the one of Let's Encrypt, which this
+# machine trusts: without any, Traefik refuses every connection.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=essai.test -addext "subjectAltName=DNS:*.essai.test" \
+  -keyout "$W/reverse-proxy/traefik/prod/dynamic/essai-key.txt" -out "$W/reverse-proxy/traefik/prod/dynamic/essai.txt" 2>/dev/null
+printf 'tls:\n  certificates:\n    - certFile: /etc/traefik/dynamic/env/essai.txt\n      keyFile: /etc/traefik/dynamic/env/essai-key.txt\n' \
+  > "$W/reverse-proxy/traefik/prod/dynamic/essai.yml"
+sudo cp "$W/reverse-proxy/traefik/prod/dynamic/essai.txt" /usr/local/share/ca-certificates/essai.crt
+sudo update-ca-certificates >/dev/null 2>&1
+echo "127.0.0.1 monitoring.essai.test" | sudo tee -a /etc/hosts >/dev/null
+git -C "$W/reverse-proxy" add -A
 git -C "$W/reverse-proxy" -c user.name=essai -c user.email=essai@essai.test commit -qam "test: offline"
 git clone -q --bare "$W/reverse-proxy" /opt/essai/reverse-proxy.git
 
@@ -254,8 +264,7 @@ head -n 1 ansible/secrets/vps-essai.yml | grep -q 'ANSIBLE_VAULT;' || fail "secr
 
 title "Installation complète"
 tool apply ansible@apply ARGS="$QUICK"
-# The witness of the monitoring wants a real certificate: it may fail here.
-wrong () { grep '✘' "$W/$1.log" | grep -vE "srv-monitoring-witness|${2:-^$}"; }
+wrong () { grep '✘' "$W/$1.log" | grep -vE "${2:-^$}"; }
 ! wrong apply 'Copie de secours vers' || fail "vérification finale"
 has apply "make standby@authorize FROM=vps-essai"
 sudo -u ubuntu docker ps >/dev/null || fail "ubuntu n'a pas accès à Docker"
@@ -269,8 +278,8 @@ sudo -l -U deploy | grep -q instance/forget.sh || fail "règle sudo de deploy"
 readable="$(sudo find /srv/server/secrets /srv/reverse-proxy/secrets -type f -perm /077 ! -name '*.pub' ! -name known-hosts)"
 [ -z "$readable" ] || fail "secrets lisibles par d'autres : $readable"
 grep -q "SECRETe" /opt/essai/pings || fail "pas de signal de la première sauvegarde"
-# A site through the proxy and its WAF: Grafana. Its certificate is not a real one.
-site () { curl -sk -m 5 "$@" --resolve monitoring.essai.test:443:127.0.0.1 https://monitoring.essai.test/api/health; }
+# A site through the proxy and its WAF: Grafana.
+site () { curl -s -m 5 "$@" https://monitoring.essai.test/api/health; }
 code=""
 for _ in $(seq 20); do
   code="$(site -o /dev/null -w '%{http_code}' || true)"

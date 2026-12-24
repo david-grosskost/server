@@ -1,0 +1,77 @@
+# The administration user. At OVH it is there from the start; at Hostinger the
+# server opens as root: made here, and tried, before root is refused.
+- name: Compte ubuntu présent
+  ansible.builtin.user:
+    name: "{{ admin_user }}"
+    shell: /bin/bash
+    password: "*"
+    update_password: on_create
+  when: state_admin.rc != 0
+
+- name: Droits sudo du compte ubuntu, sans mot de passe
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-{{ admin_user }}
+    content: |
+      # Written by make ansible@apply: the scripts of /srv/server use sudo.
+      {{ admin_user }} ALL=(ALL) NOPASSWD:ALL
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -c -q -f %s
+  # Already opened as ubuntu, with sudo: nothing to add.
+  when: connected_as_root
+
+- name: Lire les clés SSH autorisées
+  ansible.builtin.command: cat {{ item }}
+  loop:
+    - /home/{{ admin_user }}/.ssh/authorized_keys
+    - /root/.ssh/authorized_keys
+  register: keys_files
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+# The keys that open root now must open ubuntu tomorrow. Those of the host
+# itself (command=…, from=…) are not taken over.
+- name: Relever les clés à autoriser
+  ansible.builtin.set_fact:
+    keys_wanted: >-
+      {{ (admin_authorized_keys + (keys_root if connected_as_root else []))
+         | map('trim') | select('match', '^(ssh-|ecdsa-|sk-)') | unique | list }}
+  vars:
+    keys_root: "{{ keys_files.results[1].stdout_lines | default([]) }}"
+
+- name: Dossier .ssh du compte ubuntu
+  ansible.builtin.file:
+    path: /home/{{ admin_user }}/.ssh
+    state: directory
+    owner: "{{ run_user }}"
+    group: "{{ run_user }}"
+    mode: "0700"
+
+# One at a time, added at the end: the unknown keys stay.
+- name: Clés SSH autorisées pour ubuntu
+  ansible.builtin.lineinfile:
+    path: /home/{{ admin_user }}/.ssh/authorized_keys
+    line: "{{ item }}"
+    create: true
+    owner: "{{ run_user }}"
+    group: "{{ run_user }}"
+    mode: "0600"
+  loop: "{{ keys_wanted }}"
+  loop_control:
+    label: "{{ item.split()[2:] | join(' ') | default('sans nom', true) }}"
+  when: item.split()[1] not in keys_files.results[0].stdout | default('')
+
+- name: Signaler les clés inconnues, gardées
+  ansible.builtin.set_fact:
+    bilan_remarques: >-
+      {{ bilan_remarques + ['Clés SSH autorisées pour ubuntu mais absentes des secrets, gardées : '
+         ~ (keys_unknown | map('regex_replace', '^.*?(ssh-|ecdsa-|sk-)\S+ \S+ ?(.*)$', '\2')
+            | map('default', 'sans nom', true) | join(', '))] }}
+  vars:
+    keys_unknown: >-
+      {{ keys_files.results[0].stdout_lines | default([]) | select('search', '(ssh-|ecdsa-|sk-)\S+ \S+')
+         | reject('match', '^\s*#') | reject('search', keys_known) | list }}
+    keys_known: "{{ admin_authorized_keys | map('split') | map(attribute=1) | map('regex_escape') | join('|') }}"
+  when: admin_authorized_keys | length > 0 and keys_unknown | length > 0

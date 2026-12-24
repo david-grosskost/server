@@ -1,0 +1,48 @@
+# Step 4 of docs/reconstruire-le-serveur.md. Only adds: a rule this file does
+# not know is shown, never removed.
+- name: Lire l'état du pare-feu
+  ansible.builtin.command: ufw status verbose
+  environment:
+    LC_ALL: C
+  register: ufw_status
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Lire les règles du pare-feu
+  ansible.builtin.command: ufw show added
+  environment:
+    LC_ALL: C
+  register: ufw_added
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+# In the order of the list: SSH first.
+- name: Pare-feu ouvert pour
+  ansible.builtin.command:
+    cmd: ufw allow {{ item.rule }}
+    removes: /
+  loop: "{{ ufw_rules }}"
+  loop_control:
+    label: "{{ item.rule }}"
+  when: ufw_added.stdout_lines | select('match', '^ufw (allow|limit) ' ~ item.same_as ~ '( comment .*)?$') | list | length == 0
+
+- name: Pare-feu actif
+  ansible.builtin.command:
+    cmd: ufw --force enable
+    removes: /
+  when: "'Status: active' not in ufw_status.stdout"
+
+- name: Signaler les règles inconnues, gardées
+  ansible.builtin.set_fact:
+    bilan_remarques: >-
+      {{ bilan_remarques
+         + (['Règles ufw inconnues, gardées : ' ~ ufw_unknown | join(' ; ')] if ufw_unknown else [])
+         + (['Par défaut, ufw laisse tout entrer. Pour refuser : sudo ufw default deny incoming.']
+            if ufw_open else []) }}
+  vars:
+    ufw_known: "^ufw (allow|limit) ({{ ufw_rules | map(attribute='same_as') | join('|') }})( comment .*)?$"
+    ufw_unknown: "{{ ufw_added.stdout_lines | select('match', '^ufw ') | reject('match', ufw_known) | list }}"
+    ufw_open: "{{ 'Default: allow (incoming)' in ufw_status.stdout }}"
+  when: ufw_unknown | length > 0 or ufw_open

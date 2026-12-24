@@ -9,3 +9,42 @@
   tasks:
     - name: Se connecter
       ansible.builtin.import_tasks: tasks/connexion.yml
+
+    - name: Regarder l'état du serveur
+      ansible.builtin.import_tasks: tasks/etat.yml
+
+- name: Compte d'administration
+  hosts: all
+  gather_facts: false
+  tags: admin
+  tasks:
+    - name: Préparer le compte ubuntu
+      ansible.builtin.import_tasks: tasks/administrateur.yml
+
+    - name: Passer de root à ubuntu
+      ansible.builtin.include_tasks: tasks/administrateur-connexion.yml
+      when: connected_as_root and not ansible_check_mode
+
+- name: Système
+  hosts: all
+  gather_facts: false
+  tags: system
+  tasks:
+    - name: Préparer le système
+      ansible.builtin.import_tasks: tasks/systeme.yml
+
+- name: SSH
+  hosts: all
+  gather_facts: false
+  tags: ssh
+  tasks:
+    - name: Durcir SSH
+      ansible.builtin.import_tasks: tasks/ssh.yml
+
+- name: Pare-feu
+  hosts: all
+  gather_facts: false
+  tags: firewall
+  tasks:
+    - name: Régler le pare-feu
+      ansible.builtin.import_tasks: tasks/pare-feu.yml

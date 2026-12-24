@@ -10,3 +10,45 @@ secrets_missing: false
 
 # Public SSH keys of the PCs that administrate the servers (secrets file).
 admin_authorized_keys: []
+
+# --------------------------------------------------------------- the system
+
+# Name of the machine, set on a new server only: restic sorts the backups and
+# the standby copies by it. One per server, in host_vars.
+server_hostname: ""
+# Full update of the system: auto (a new server only), true or false.
+system_upgrade: auto
+# Restart the server when an update asks for it: only if asked for.
+system_reboot: false
+system_packages:
+  - ca-certificates
+  - curl
+  - git
+  - iptables
+  - make
+  - openssh-server
+  - openssl
+  - python3
+  - ufw
+  - unattended-upgrades
+
+# ---------------------------------------------------------------------- SSH
+
+ssh_hardening_file: /etc/ssh/sshd_config.d/10-durcissement.conf
+# The old configuration comes back alone after this time, unless a new
+# connection has succeeded.
+ssh_rollback_seconds: 120
+# Port the new connection is tried on. Changed by the trial only, to fail.
+ssh_confirm_port: "{{ ansible_port | default(22) }}"
+
+# ----------------------------------------------------------------- firewall
+
+# What is opened, and how an existing rule that does the same may be written.
+# SSH first: ufw is only enabled once it is allowed.
+ufw_rules:
+  - rule: OpenSSH
+    same_as: '(OpenSSH|ssh|22|22/tcp)'
+  - rule: 80/tcp
+    same_as: '(80|80/tcp|http|80,443/tcp)'
+  - rule: 443/tcp
+    same_as: '(443|443/tcp|https|80,443/tcp)'

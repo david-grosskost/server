@@ -1,0 +1,77 @@
+# Step 2 of docs/reconstruire-le-serveur.md.
+- name: Paquets nécessaires installés
+  ansible.builtin.apt:
+    name: "{{ system_packages }}"
+    state: present
+    # A check does not even refresh the list of the packages.
+    update_cache: "{{ not ansible_check_mode }}"
+    cache_valid_time: 3600
+    lock_timeout: 300
+
+# Never by itself on a server in use: it may restart Docker.
+- name: Mise à jour complète du système
+  ansible.builtin.apt:
+    upgrade: dist
+    lock_timeout: 300
+  when: >-
+    (system_upgrade | string | lower == 'true')
+    or (system_upgrade == 'auto' and server_is_new and not containers_running)
+
+- name: Compter les mises à jour en attente
+  ansible.builtin.command: apt list --upgradable
+  environment:
+    LC_ALL: C
+  register: system_pending
+  check_mode: false
+  changed_when: false
+
+- name: Lire le réglage des mises à jour de sécurité
+  ansible.builtin.command: apt-config dump --format "%v%n" APT::Periodic::Unattended-Upgrade
+  register: system_unattended
+  check_mode: false
+  changed_when: false
+
+- name: Mises à jour de sécurité automatiques
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+  when: system_unattended.stdout | trim in ['', '0']
+
+- name: Nom de la machine
+  ansible.builtin.hostname:
+    name: "{{ server_hostname }}"
+    use: systemd
+  when: server_hostname | length > 0 and server_is_new
+
+- name: Chercher si un redémarrage est attendu
+  ansible.builtin.stat:
+    path: /run/reboot-required
+  register: system_reboot_file
+
+- name: Redémarrage du serveur
+  ansible.builtin.reboot:
+  when: system_reboot | bool and system_reboot_file.stat.exists
+
+- name: Signaler ce qui n'est pas changé tout seul
+  ansible.builtin.set_fact:
+    bilan_remarques: "{{ bilan_remarques + (system_notes | selectattr('when') | map(attribute='text') | list) }}"
+  vars:
+    system_count: "{{ system_pending.stdout_lines | select('search', '\\[upgradable from') | list | length }}"
+    system_notes:
+      - when: "{{ system_count | int > 0 }}"
+        text: >-
+          {{ system_count }} paquets ont une mise à jour (celles de sécurité s'installent seules).
+          Pour tout mettre à jour : ARGS="-e system_upgrade=true".
+      - when: "{{ system_reboot_file.stat.exists and not system_reboot | bool }}"
+        text: >-
+          Le serveur attend un redémarrage pour finir une mise à jour. À un moment calme :
+          sudo reboot, ou ARGS="-e system_reboot=true".
+      - when: "{{ server_hostname | length > 0 and not server_is_new and ansible_facts['hostname'] != server_hostname }}"
+        text: >-
+          La machine s'appelle {{ ansible_facts['hostname'] }}, pas {{ server_hostname }}. Pas changé : les
+          sauvegardes sont rangées par nom de machine. Corriger plutôt ansible/host_vars/{{ inventory_hostname }}.yml.

@@ -29,9 +29,13 @@ jobs:
         run: make ansible@lint
 
   smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ssh, install]
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Install this machine
-        run: make ansible@smoke
+        run: make ansible@smoke PART=${{ matrix.part }}

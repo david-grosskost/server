@@ -1,0 +1,38 @@
+# Step 3 of docs/reconstruire-le-serveur.md: keys only, no root. The aim is
+# the configuration in force (sshd -T), whichever file it comes from.
+- name: Lire la configuration SSH en service
+  ansible.builtin.command: sshd -T
+  register: ssh_effective
+  check_mode: false
+  changed_when: false
+
+- name: Compter les clés valables du compte ubuntu
+  ansible.builtin.command: ssh-keygen -lf /home/{{ admin_user }}/.ssh/authorized_keys
+  register: ssh_keys
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Comparer avec la configuration voulue
+  ansible.builtin.set_fact:
+    ssh_is_hard: >-
+      {{ ssh_wanted | difference(ssh_effective.stdout_lines | map('lower') | list) | length == 0 }}
+  vars:
+    ssh_wanted: [permitrootlogin no, passwordauthentication no, pubkeyauthentication yes]
+
+# Before anything is written: without a key, nobody could come back.
+- name: Le compte ubuntu doit avoir une clé avant de fermer les mots de passe
+  ansible.builtin.assert:
+    that: ssh_keys.rc == 0
+    fail_msg: "SSH non durci : aucune clé SSH autorisée pour {{ admin_user }}. Rien n'a été changé dans SSH."
+  when: not ssh_is_hard and not (ansible_check_mode and connected_as_root)
+
+- name: SSH durci (clés seulement, pas de connexion root)
+  when: not ssh_is_hard and ansible_check_mode
+  ansible.builtin.debug:
+    msg: "{{ ssh_effective.stdout_lines | select('match', '(?i)(permitrootlogin|passwordauthentication|pubkeyauthentication) ') | list }}"
+  changed_when: true
+
+- name: Durcir SSH, avec retour automatique
+  ansible.builtin.include_tasks: ssh-durcir.yml
+  when: not ssh_is_hard and not ansible_check_mode

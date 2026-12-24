@@ -72,6 +72,6 @@
 - name: Signaler l'absence de secrets
   ansible.builtin.set_fact:
     bilan_remarques: >-
-      {{ bilan_remarques + ['Pas de fichier de secrets pour ce serveur : ce qui en dépend n''est pas vérifié
+      {{ bilan_remarques + ['Pas de fichier de secrets pour ce serveur : ce qui en dépend reste non vérifié
       (make ansible@secrets SERVER=' ~ inventory_hostname ~ ').'] }}
   when: secrets_missing | bool

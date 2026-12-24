@@ -1,0 +1,13 @@
+# Leaves root for ubuntu: only once a new connection as ubuntu has succeeded,
+# with sudo. Root is refused later, by the hardening of SSH.
+- name: Essayer une nouvelle connexion en ubuntu
+  ansible.builtin.include_tasks: nouvelle-connexion.yml
+
+- name: Le compte ubuntu doit s'ouvrir avant de quitter root
+  ansible.builtin.assert:
+    that: new_connection.rc == 0
+    fail_msg: "ubuntu ne s'ouvre pas avec cette clé, ou sans sudo : {{ new_connection.stderr | trim }}. root reste ouvert."
+
+- name: Continuer en ubuntu
+  ansible.builtin.set_fact:
+    ansible_user: "{{ admin_user }}"

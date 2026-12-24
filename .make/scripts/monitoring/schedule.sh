@@ -62,7 +62,8 @@ schedule_unit "$MONITORING_UNIT-collect" monitoring@collect "Surveillance : site
 schedule_unit "$MONITORING_UNIT-backups" monitoring@backups "Surveillance : liste des sauvegardes de ce serveur" '*:*:30' 20min
 timers+=("$MONITORING_UNIT-backups.timer")
 if [ "$MONITORING_ROLE" = center ]; then
-  schedule_unit "$MONITORING_UNIT-witness" monitoring@witness "Surveillance : signal au témoin extérieur" '*:0/5:40'
+  # Waits for a monitoring that has just started: three minutes at most.
+  schedule_unit "$MONITORING_UNIT-witness" monitoring@witness "Surveillance : signal au témoin extérieur" '*:0/5:40' 5min
   timers+=("$MONITORING_UNIT-witness.timer")
 fi
 run sudo systemctl daemon-reload

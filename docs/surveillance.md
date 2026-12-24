@@ -39,7 +39,7 @@ flowchart LR
 | Mesures et journaux | `data/monitoring/` (**pas** sauvegardés : volumineux et sans valeur) |
 | Ce qui tourne chaque minute | `srv-monitoring-collect` : liste des sites, état des conteneurs |
 | Ce qui tourne à part, chaque minute | `srv-monitoring-backups` : liste des sauvegardes et des copies de secours |
-| Ce qui tourne toutes les 5 minutes | `srv-monitoring-witness` : signal au témoin (centre) |
+| Ce qui tourne toutes les 5 minutes | `srv-monitoring-witness` : signal au témoin (centre) ; attend, trois minutes au plus, une surveillance qui vient de démarrer |
 
 ## La mémoire
 

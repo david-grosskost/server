@@ -46,7 +46,15 @@
       active srv-standby-prepare.timer
       say $? "Copies de $RECEIVES : reçues ici" "Copies de $RECEIVES : pas encore reçues ici"
     fi
-    failed="$(systemctl list-units --failed --no-legend --plain 'srv-*' | awk '{ print $1 }' | paste -sd' ')"
+    # The timers of the monitoring start before its programs are ready: a first
+    # run may fail, the next one (15 minutes at most) does not.
+    since="$(date -d "$(systemctl show -P ActiveEnterTimestamp srv-monitoring-collect.timer)" +%s 2>/dev/null || echo 0)"
+    young='^$'
+    [ $(( $(date +%s) - since )) -ge 1200 ] || young='^srv-monitoring-'
+    units="$(systemctl list-units --failed --no-legend --plain 'srv-*' | awk '{ print $1 }')"
+    starting="$(grep -E "$young" <<< "$units" | paste -sd' ')"
+    failed="$(grep -vE "$young" <<< "$units" | paste -sd' ')"
+    [ -z "$starting" ] || echo "… La surveillance démarre ($starting) : normal juste après son installation, revérifier dans 20 minutes"
     [ -z "$failed" ]
     say $? "Services srv-* : aucun en échec" "Services en échec : $failed (journalctl -u <service>)"
   args:

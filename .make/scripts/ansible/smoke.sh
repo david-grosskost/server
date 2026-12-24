@@ -156,6 +156,10 @@ if [ "$PART" = ssh ]; then
 fi
 
 if [ "$PART" = upgrade ]; then
+  # What GitHub adds to Ubuntu, and a VPS does not have: long to update, and
+  # PHP does not stand the update of systemd.
+  mapfile -t packages < <(dpkg-query -W -f '${Package}\n' 'php*' 'libapache2*' 'apache2*' 'nginx*' 'mysql*' 'postgresql*' 'firefox*' 2>/dev/null || true)
+  sudo apt-get purge -y -qq "${packages[@]}" >/dev/null 2>&1 || fail "décor : logiciels de GitHub non retirés"
   title "Mise à jour complète d'un serveur neuf"
   tool upgrade ansible@apply ARGS="--tags system"
   has upgrade "Mise à jour complète du système"
@@ -263,7 +267,14 @@ sudo -l -U deploy | grep -q instance/forget.sh || fail "règle sudo de deploy"
 readable="$(sudo find /srv/server/secrets /srv/reverse-proxy/secrets -type f -perm /077 ! -name '*.pub' ! -name known-hosts)"
 [ -z "$readable" ] || fail "secrets lisibles par d'autres : $readable"
 grep -q "SECRETe" /opt/essai/pings || fail "pas de signal de la première sauvegarde"
-[ "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/)" = 404 ] || fail "le reverse-proxy ne répond pas"
+# No site yet: the proxy itself answers 404.
+code=""
+for _ in $(seq 20); do
+  code="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' https://127.0.0.1/ || true)"
+  [ "$code" != 404 ] || break
+  sleep 1
+done
+[ "$code" = 404 ] || { sudo docker logs --tail 40 reverse-proxy-traefik; fail "le reverse-proxy ne répond pas (HTTP $code)"; }
 ok "Installé"
 
 title "L'autre serveur accepte les copies : elles se mettent en place"

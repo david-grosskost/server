@@ -52,7 +52,7 @@ unchanged () { grep -qE '^vps-essai .* changed=0 .* failed=0 ' "$W/$1.log" || fa
 # changes by itself (temporary files of Ansible, data of the services).
 state () {
   sudo find /etc /home /root /srv /usr/local/bin /usr/local/sbin /var/lib/systemd/linger \
-    \( -path /home/runner -o -name .ansible -o -path '/srv/*/data' -o -path /srv/backups \) -prune \
+    \( -path /home/runner -o -path /root/.docker -o -name .ansible -o -path '/srv/*/data' -o -path /srv/backups \) -prune \
     -o -type f -printf '%p %s %m %u %g %T@ %C@\n' 2>/dev/null | sort
   dpkg -l | awk '{ print $1, $2, $3 }'
   getent passwd; getent group

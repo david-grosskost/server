@@ -1,0 +1,12 @@
+# Settings shared by every server. Those of one server: host_vars/<server>.yml.
+# Its secrets, and what is personal (keys, addresses): secrets/<server>.yml.
+
+# The administration user, member of the docker group, with sudo.
+admin_user: ubuntu
+ansible_user: "{{ admin_user }}"
+# Only for a server whose sudo asks for a password (secrets file).
+ansible_become_password: "{{ sudo_password | default('') }}"
+secrets_missing: false
+
+# Public SSH keys of the PCs that administrate the servers (secrets file).
+admin_authorized_keys: []

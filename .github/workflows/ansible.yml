@@ -1,0 +1,37 @@
+# Checks ansible/, then installs a whole server with it: the machine of the
+# job itself, under the version of Ubuntu of the servers, reached over SSH
+# (make ansible@smoke). No real service is called, no secret is needed.
+name: Ansible
+
+on:
+  pull_request:
+    paths:
+      - ansible/**
+      - .make/ansible.mk
+      - .make/scripts/**
+      - .env.example
+      - .github/workflows/ansible.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ansible-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the files
+        run: make ansible@lint
+
+  smoke:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install this machine
+        run: make ansible@smoke

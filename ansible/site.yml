@@ -1,0 +1,11 @@
+# The whole installation of a server (make ansible@apply), and its check
+# (make ansible@check). The order is that of docs/reconstruire-le-serveur.md.
+# The names of the plays and tasks are shown to the user: in French, and named
+# after the state they bring.
+- name: Connexion
+  hosts: all
+  gather_facts: false
+  tags: always
+  tasks:
+    - name: Se connecter
+      ansible.builtin.import_tasks: tasks/connexion.yml

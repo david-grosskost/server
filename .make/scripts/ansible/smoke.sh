@@ -298,13 +298,18 @@ readable="$(sudo find /srv/server/secrets /srv/reverse-proxy/secrets -type f -pe
 grep -q "SECRETe" /opt/essai/pings || fail "pas de signal de la première sauvegarde"
 # A site through the proxy and its WAF: Grafana.
 site () { curl -s -m 5 "$@" https://monitoring.essai.test/api/health; }
-code=""
-for _ in $(seq 20); do
-  code="$(site -o /dev/null -w '%{http_code}' || true)"
-  [ "$code" != 200 ] || break
-  sleep 1
-done
-[ "$code" = 200 ] || { site -v || true; sudo ss -ltnp; sudo docker ps -a; fail "Grafana ne répond pas à travers le reverse-proxy (HTTP $code)"; }
+# Traefik finds a new container a few seconds after its start.
+site_answers () {
+  local code="" start=$SECONDS
+  while [ $((SECONDS - start)) -lt 45 ]; do
+    code="$(site -o /dev/null -w '%{http_code}' || true)"
+    [ "$code" != 200 ] || { printf '  Grafana répond (après %s s)\n' "$((SECONDS - start))"; return 0; }
+    sleep 1
+  done
+  site -v || true; sudo ss -ltnp; sudo docker ps -a; sudo docker logs --tail 20 reverse-proxy-traefik
+  fail "Grafana ne répond pas à travers le reverse-proxy (HTTP $code)"
+}
+site_answers
 # The first run of the timers, right after the installation: the witness waits
 # for the monitoring, and a standby server that has not said yes is no failure.
 unit_runs () { sudo systemctl start "$1.service" || { sudo journalctl --no-pager -n 30 -u "$1"; fail "$1 en échec"; }; }
@@ -359,10 +364,10 @@ if [ "$PART" = logs ]; then
 
   title "Avec l'option : la limite est posée"
   tool limit ansible@apply ARGS="$option"
-  has limit "conteneurs non recréés : essai-client"
+  has limit "conteneurs non recréés : essai-client. La limite viendra à leur prochain déploiement, pour chaque conteneur qu'il recrée"
   [ "$(limits reverse-proxy) $(limits monitoring)" = "10m/3 10m/3" ] || fail "limite des journaux absente"
   [ "$(sudo docker inspect -f '{{.Id}} {{.State.Status}}' essai-app)" = "$instance running" ] || fail "l'instance a été recréée, ou ne tourne plus"
-  site -f -o /dev/null || fail "Grafana ne répond plus à travers le reverse-proxy"
+  site_answers
   sudo -u ubuntu make --no-print-directory -C /srv/server firewall@test || fail "pare-feu SMTP"
   unit_runs srv-monitoring-witness
   [ -z "$(systemctl list-units --failed --no-legend --plain 'srv-*')" ] || fail "un service est en échec"

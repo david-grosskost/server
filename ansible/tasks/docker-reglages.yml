@@ -206,8 +206,10 @@
 
 - name: Nommer les conteneurs qui restent sans limite
   ansible.builtin.set_fact:
-    bilan_a_faire: >-
-      {{ bilan_a_faire + ['Journaux encore sans limite, conteneurs non recréés : ' ~ docker_unlimited_others | join(', ')
-         ~ '. La limite viendra à leur prochain déploiement, pour chaque conteneur qu''il recrée :
-      celui dont rien ne change (souvent la base de données) garde ses anciens réglages.'] }}
+    bilan_a_faire: "{{ bilan_a_faire + [docker_left] }}"
+  vars:
+    docker_left: >-
+      Journaux encore sans limite, conteneurs non recréés : {{ docker_unlimited_others | join(', ') }}. La limite
+      viendra à leur prochain déploiement, pour chaque conteneur qu'il recrée : celui dont rien ne change (souvent la
+      base de données) garde ses anciens réglages.
   when: docker_settings | bool and docker_unlimited_others | length > 0

@@ -199,7 +199,7 @@ socketserver.ThreadingTCPServer(("10.99.0.2", 587), Mail).serve_forever()
 PY
 sudo ip netns exec dehors python3 /opt/essai/mail.py >/dev/null 2>&1 &
 ssh-keygen -q -t ed25519 -N "" -f /opt/essai/host-key
-sudo chown root: /opt/essai/host-key
+sudo chown root: /opt/essai/host-key && sudo chmod 600 /opt/essai/host-key
 printf 'Port 22\nListenAddress 10.99.0.2\nHostKey /opt/essai/host-key\nPidFile none\nUsePAM yes\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' > /opt/essai/sshd_config
 sudo ip netns exec dehors /usr/sbin/sshd -D -E /opt/essai/sshd.log -f /opt/essai/sshd_config >/dev/null 2>&1 &
 for _ in $(seq 10); do ssh-keyscan -t ed25519 10.99.0.2 2>/dev/null | grep -q ed25519 && break; sleep 1; done

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Tries the installation for real, on the very machine that runs it: only in
 # GitHub Actions, where it is new each time and thrown away. It changes the
-# users, SSH, the firewall and Docker: refused anywhere else. In two parts,
-# which the CI runs at the same time on two machines:
+# users, SSH, the firewall and Docker: refused anywhere else. In three
+# parts, which the CI runs at the same time on as many machines:
 # - ssh: a server that opens as root (Hostinger): its check, the account
 #   ubuntu, the hardening of SSH refused, undone, then done, and ufw;
+# - upgrade: the full update of a new system, long, tried apart;
 # - install: the whole installation, then what must stay as it is.
 #
-# @usage make ansible@smoke PART=ssh|install
+# @usage make ansible@smoke PART=ssh|upgrade|install
 set -euo pipefail
 
 if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
@@ -17,7 +18,7 @@ fi
 
 cd "$(dirname "$0")/../../.."
 PART="${PART:-}"
-case $PART in ssh|install) ;; *) printf 'ansible@smoke : PART=ssh ou PART=install\n' >&2; exit 1 ;; esac
+case $PART in ssh|upgrade|install) ;; *) printf 'ansible@smoke : PART=ssh, upgrade ou install\n' >&2; exit 1 ;; esac
 W="$RUNNER_TEMP/ansible-smoke"
 mkdir -p "$W"
 export SERVER=vps-essai CONFIRM=vps-essai
@@ -38,8 +39,8 @@ fail () { printf '::error::%s\n' "$*"; exit 1; }
 tool () {
   local log="$W/$1.log" status=0
   shift
-  make --no-print-directory "$@" > "$log" 2>&1 || status=$?
-  cat "$log"
+  # The time of each line, to see what is long.
+  make --no-print-directory "$@" 2>&1 | tee "$log" | awk '{ print strftime("%T"), $0; fflush() }' || status=$?
   return "$status"
 }
 # Stops unless a log has a text, or unless it does not.
@@ -154,6 +155,16 @@ if [ "$PART" = ssh ]; then
   exit 0
 fi
 
+if [ "$PART" = upgrade ]; then
+  title "Mise à jour complète d'un serveur neuf"
+  tool upgrade ansible@apply ARGS="--tags system"
+  has upgrade "Mise à jour complète du système"
+  [ "$(apt-config shell V APT::Periodic::Unattended-Upgrade)" = "V='1'" ] || fail "mises à jour de sécurité non automatiques"
+  tool upgraded ansible@apply ARGS="--tags system"
+  unchanged upgraded
+  exit 0
+fi
+
 title "Décor : dépôts, secrets et services inventés"
 sudo mkdir -p /opt/essai && sudo chown "$USER": /opt/essai
 sudo git config --system --add safe.directory '*'
@@ -235,7 +246,7 @@ head -n 1 ansible/secrets/vps-essai.yml | grep -q 'ANSIBLE_VAULT;' || fail "secr
 [ -z "$(git status --porcelain)" ] || fail "les secrets ne sont pas ignorés par Git"
 
 title "Installation complète"
-time tool apply ansible@apply
+tool apply ansible@apply ARGS="$QUICK"
 ! grep '✘' "$W/apply.log" | grep -v 'Copie de secours vers' || fail "vérification finale"
 has apply "make standby@authorize FROM=vps-essai"
 sudo -u ubuntu docker ps >/dev/null || fail "ubuntu n'a pas accès à Docker"
@@ -266,7 +277,7 @@ sudo sed -i 's/^BACKUP_ENVIRONMENTS=.*/BACKUP_ENVIRONMENTS=all/' /srv/server/.en
 echo "# essai" | sudo tee -a /srv/reverse-proxy/README.md >/dev/null
 started="$(sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.State.StartedAt}}' | sort; systemctl show -P ActiveEnterTimestamp docker)"
 state > "$W/before"
-tool again ansible@apply
+tool again ansible@apply ARGS="$QUICK"
 state > "$W/after"
 unchanged again
 same_state before after "le second passage a changé quelque chose"

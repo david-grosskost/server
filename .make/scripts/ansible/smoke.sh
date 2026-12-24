@@ -264,7 +264,10 @@ head -n 1 ansible/secrets/vps-essai.yml | grep -q 'ANSIBLE_VAULT;' || fail "secr
 
 title "Installation complète"
 tool apply ansible@apply ARGS="$QUICK"
-wrong () { grep '✘' "$W/$1.log" | grep -vE "${2:-^$}"; }
+wrong () {
+  grep '✘' "$W/$1.log" | grep -vE "${2:-^$}" || return 1
+  sudo journalctl --no-pager -n 60 -u 'srv-*'
+}
 ! wrong apply 'Copie de secours vers' || fail "vérification finale"
 has apply "make standby@authorize FROM=vps-essai"
 sudo -u ubuntu docker ps >/dev/null || fail "ubuntu n'a pas accès à Docker"

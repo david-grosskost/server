@@ -72,6 +72,13 @@ sudo install -m 600 "$SSH_KEY.pub" /root/.ssh/authorized_keys
 sudo systemctl start ssh
 printf '127.0.0.1 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" > "$SSH_KNOWN_HOSTS"
 opens root || fail "décor : root ne s'ouvre pas"
+# As new: without Docker, nor the web servers that hold the ports 80 and 443.
+sudo systemctl disable -q --now apache2 nginx 2>/dev/null || true
+sudo systemctl stop docker.socket docker containerd
+mapfile -t packages < <(dpkg-query -W -f '${Package}\n' 'docker*' 'moby*' 'containerd*' 2>/dev/null || true)
+sudo apt-get purge -y -qq "${packages[@]}" >/dev/null
+sudo rm -rf /etc/docker /var/lib/docker /var/lib/containerd /etc/apt/sources.list.d/docker.* /etc/apt/keyrings/docker.*
+! command -v docker >/dev/null || fail "décor : Docker encore là ($(command -v docker))"
 hardening=/etc/ssh/sshd_config.d/10-durcissement.conf
 QUICK="-e system_upgrade=false"
 
@@ -147,9 +154,14 @@ if [ "$PART" = ssh ]; then
   exit 0
 fi
 
-title "Installation complète"
-tool apply ansible@apply ARGS="$QUICK"
+title "Installation"
+STEPS="--tags admin,system,ssh,firewall,docker,srv"
+tool apply ansible@apply ARGS="$STEPS"
+sudo -u ubuntu docker run --rm busybox:1.37.0 true || fail "ubuntu n'a pas accès à Docker"
+[ "$(sudo docker info -f '{{.LoggingDriver}}')" = json-file ] || fail "journaux de Docker"
+dpkg -s docker-ce >/dev/null || fail "Docker ne vient pas de son dépôt"
+[ "$(stat -c %U /srv/server /srv/reverse-proxy /srv/suitecrm | paste -sd' ')" = "ubuntu ubuntu deploy" ] || fail "propriétaires de /srv"
 
 title "Second passage : rien ne change"
-tool again ansible@apply ARGS="$QUICK"
+tool again ansible@apply ARGS="$STEPS"
 unchanged again

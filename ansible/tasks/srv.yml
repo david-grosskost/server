@@ -1,0 +1,84 @@
+# Step 6 of docs/reconstruire-le-serveur.md: the user of the workflows, and
+# the directories of /srv. Nothing in them is touched.
+- name: Compte deploy présent
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: /bin/bash
+    password: "*"
+    update_password: on_create
+
+# In a check of a new server, neither the users nor the group exist yet.
+- name: Chercher le groupe docker et le compte deploy
+  ansible.builtin.command: getent {{ item }}
+  loop:
+    - group docker
+    - passwd {{ deploy_user }}
+  register: srv_accounts
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Accès à Docker pour ubuntu et deploy
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop:
+    - "{{ admin_user }}"
+    - "{{ deploy_user }}"
+  when: srv_accounts.results | rejectattr('rc', 'equalto', 0) | list | length == 0 and state_admin_exists
+
+- name: Dossiers de /srv
+  ansible.builtin.file:
+    path: "/srv/{{ item.name }}"
+    state: directory
+    owner: "{{ item.owner if srv_ready else 'root' }}"
+    mode: u+rwx
+    group: "{{ item.owner if srv_ready else 'root' }}"
+  loop: "{{ srv_directories | selectattr('when') | list }}"
+  loop_control:
+    label: "/srv/{{ item.name }}"
+  vars:
+    srv_ready: "{{ not ansible_check_mode or (state_admin_exists and srv_accounts.results[1].rc == 0) }}"
+    srv_directories:
+      - {name: reverse-proxy, owner: "{{ admin_user }}", when: true}
+      - {name: server, owner: "{{ admin_user }}", when: true}
+      - {name: suitecrm, owner: "{{ deploy_user }}", when: true}
+      - {name: suite-manager, owner: "{{ admin_user }}", when: "{{ suite_manager | bool }}"}
+
+- name: Lire les clés de déploiement
+  ansible.builtin.command: cat /home/{{ deploy_user }}/.ssh/authorized_keys
+  register: deploy_keys
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Dossier .ssh du compte deploy
+  ansible.builtin.file:
+    path: /home/{{ deploy_user }}/.ssh
+    state: directory
+    owner: "{{ deploy_user if srv_accounts.results[1].rc == 0 else 'root' }}"
+    group: "{{ deploy_user if srv_accounts.results[1].rc == 0 else 'root' }}"
+    mode: "0700"
+
+# "restrict": no terminal, no forwarding. Added at the end: the keys of the
+# clients, put there by a workflow, stay.
+- name: Clé de déploiement autorisée
+  ansible.builtin.lineinfile:
+    path: /home/{{ deploy_user }}/.ssh/authorized_keys
+    line: "restrict {{ item | trim }}"
+    create: true
+    owner: "{{ deploy_user if srv_accounts.results[1].rc == 0 else 'root' }}"
+    group: "{{ deploy_user if srv_accounts.results[1].rc == 0 else 'root' }}"
+    mode: "0600"
+  loop: "{{ deploy_authorized_keys }}"
+  loop_control:
+    label: "{{ item.split()[2:] | join(' ') | default('sans nom', true) }}"
+  when: item.split()[1] not in deploy_keys.stdout | default('')
+
+- name: Rappeler les clés de déploiement qui manquent
+  ansible.builtin.set_fact:
+    bilan_a_faire: >-
+      {{ bilan_a_faire + ['Autoriser la clé de déploiement (suitecrm-core) pour deploy : la mettre dans les secrets
+      (deploy_authorized_keys), puis relancer. Celles des clients : workflow « Autoriser une clé » de suitecrm-core.'] }}
+  when: deploy_authorized_keys | length == 0 and deploy_keys.stdout | default('') | trim | length == 0

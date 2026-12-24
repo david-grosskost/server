@@ -48,3 +48,19 @@
   tasks:
     - name: Régler le pare-feu
       ansible.builtin.import_tasks: tasks/pare-feu.yml
+
+- name: Docker
+  hosts: all
+  gather_facts: false
+  tags: docker
+  tasks:
+    - name: Installer Docker
+      ansible.builtin.import_tasks: tasks/docker.yml
+
+- name: Dossiers de /srv et compte deploy
+  hosts: all
+  gather_facts: false
+  tags: srv
+  tasks:
+    - name: Préparer /srv
+      ansible.builtin.import_tasks: tasks/srv.yml

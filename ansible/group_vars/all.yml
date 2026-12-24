@@ -52,3 +52,27 @@ ufw_rules:
     same_as: '(80|80/tcp|http|80,443/tcp)'
   - rule: 443/tcp
     same_as: '(443|443/tcp|https|80,443/tcp)'
+
+# ------------------------------------------------- Docker, /srv and deploy
+
+# Update Docker on a server that has it: restarts every container.
+docker_upgrade: false
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+docker_daemon:
+  log-driver: json-file
+  log-opts:
+    max-size: 10m
+    max-file: "3"
+
+# The user of the GitHub workflows.
+deploy_user: deploy
+# Public part of the key of the workflows (secrets file). Those of the clients
+# are added by a workflow, and never touched here.
+deploy_authorized_keys: []
+# Whether this server hosts the Suite Manager (installed by its own repository).
+suite_manager: false

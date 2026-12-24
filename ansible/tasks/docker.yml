@@ -1,0 +1,111 @@
+# Step 5 of docs/reconstruire-le-serveur.md: Docker, from its own repository.
+# On a server that has it already, it is neither updated nor restarted.
+- name: Dossier des clés de dépôts
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not docker_present
+
+- name: Clé du dépôt officiel de Docker
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+  when: not docker_present
+
+- name: Dépôt officiel de Docker
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/docker.sources
+    content: |
+      Types: deb
+      URIs: https://download.docker.com/linux/ubuntu
+      Suites: {{ ansible_facts['distribution_release'] }}
+      Components: stable
+      Architectures: {{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}
+      Signed-By: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+  when: not docker_present
+
+- name: Lire les réglages de Docker
+  ansible.builtin.command: cat /etc/docker/daemon.json
+  register: docker_config
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Dossier des réglages de Docker
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Before Docker itself: it starts with them, no restart is needed.
+- name: Réglages de Docker (journaux limités)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {{ docker_daemon | to_nice_json(indent=2) }}
+    owner: root
+    group: root
+    mode: "0644"
+  register: docker_config_written
+  when: docker_config.rc != 0 and not containers_running and (docker_present or not ansible_check_mode)
+
+- name: Docker installé
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: "{{ 'latest' if docker_upgrade | bool else 'present' }}"
+    update_cache: true
+    lock_timeout: 300
+  when: not ansible_check_mode and (not docker_present or docker_upgrade | bool)
+
+# A check cannot ask apt for packages whose repository is not there yet.
+- name: Docker installé, du dépôt officiel
+  ansible.builtin.debug:
+    msg: "{{ docker_packages }}"
+  changed_when: true
+  when: ansible_check_mode and not docker_present
+
+- name: Docker redémarré avec ses réglages (aucun conteneur ne tourne)
+  ansible.builtin.systemd_service:
+    name: docker
+    state: restarted
+  when: docker_present and docker_config_written is changed
+
+- name: Docker démarré, et au démarrage du serveur
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true
+  when: docker_present or not ansible_check_mode
+
+- name: Lire la version de Docker
+  ansible.builtin.command: dpkg-query -W -f '${Version}' docker-ce
+  register: docker_version
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Signaler ce qui n'est pas changé dans Docker
+  ansible.builtin.set_fact:
+    bilan_remarques: "{{ bilan_remarques + (docker_notes | selectattr('when') | map(attribute='text') | list) }}"
+  vars:
+    docker_notes:
+      - when: "{{ docker_present and docker_version.rc != 0 }}"
+        text: Docker ne vient pas de son dépôt officiel (paquet docker-ce absent). Laissé comme il est.
+      - when: "{{ docker_config.rc != 0 and containers_running }}"
+        text: >-
+          /etc/docker/daemon.json est absent : les journaux des conteneurs ne sont pas limités. Pas changé, car il
+          faudrait redémarrer Docker et tous les sites (voir docs/reconstruire-le-serveur.md, étape 5).
+      - when: "{{ docker_config.rc == 0 and docker_current != docker_daemon }}"
+        text: "/etc/docker/daemon.json a d'autres réglages que ceux prévus. Laissé comme il est."
+    docker_current: "{{ docker_config.stdout | default('{}', true) | from_json if docker_config.rc == 0 else {} }}"

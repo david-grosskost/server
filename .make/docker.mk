@@ -6,7 +6,7 @@ DOCKER_SCRIPTS := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/scripts
 DRY_RUN ?= 0
 export DRY_RUN
 
-.PHONY: docker@prune docker@schedule docker@logs
+.PHONY: docker@prune docker@schedule docker@logs docker@smoke
 
 docker@prune:
 	@$(DOCKER_SCRIPTS)/docker/prune.sh
@@ -16,3 +16,6 @@ docker@schedule:
 
 docker@logs:
 	@$(DOCKER_SCRIPTS)/docker/logs.sh
+
+docker@smoke:
+	@$(DOCKER_SCRIPTS)/docker/smoke.sh

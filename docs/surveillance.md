@@ -84,7 +84,8 @@ make monitoring@test        # fausse alerte : l'e-mail doit arriver
 ```
 
 `monitoring@install` affiche où lire le mot de passe de Grafana (utilisateur `admin`) : le
-copier dans le gestionnaire de mots de passe. Grafana : https://grafana.david-grosskost.fr
+copier dans le gestionnaire de mots de passe. Grafana :
+https://monitoring.david-grosskost.fr
 
 ### 2. L'autre serveur, le VPS Hostinger
 
@@ -106,6 +107,24 @@ Les mesures arrivent en une à deux minutes. Vérifier sur le VPS OVH : `make mo
 ### 3. Le Suite Manager
 
 Sur le **VPS OVH**, `make monitoring@token` crée son jeton et dit quoi mettre dans son `.env`.
+
+## Les deux adresses
+
+| Réglage (`.env`) | Par défaut | Rôle |
+|---|---|---|
+| `MONITORING_GRAFANA_HOST` | `monitoring.<zone>` | Grafana, dans le navigateur et pour le Suite Manager (`GRAFANA_URL`) |
+| `MONITORING_PUSH_HOST` | `monitoring-push.<zone>` | envoi des mesures et des journaux par les autres serveurs |
+
+- **Deux adresses différentes** : la même pour les deux est refusée par `install`, `update` et
+  `agent`.
+- `make monitoring@install` ne les demande pas et ne les écrit pas. Mais un `.env` créé par
+  `make app@install` reprend tout `.env.example`, ces deux lignes comprises, et **une ligne du
+  `.env` l'emporte sur la valeur par défaut**.
+- Pour en changer : le centre d'abord, puis tout de suite les autres serveurs
+  (`make monitoring@update` sur chacun), puis `GRAFANA_URL` dans le `.env` du Suite Manager.
+- Entre le centre et un agent, **les envois de cet agent sont perdus** : l'ancienne adresse les
+  refuse, et un refus n'est pas réessayé (une panne du centre, si). Au-delà de 5 minutes
+  environ, l'alerte « Serveur muet » part.
 
 ## Les sites surveillés
 

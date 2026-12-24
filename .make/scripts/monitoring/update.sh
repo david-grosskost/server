@@ -9,6 +9,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 require_monitoring monitoring@update
+require_distinct_addresses monitoring@update
 prepare_monitoring_directories
 [ "$MONITORING_ROLE" != center ] || write_generated_files
 run monitoring_compose pull --quiet

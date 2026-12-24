@@ -187,6 +187,14 @@ fake_instance demo-smoke demo demo.smoke.test center
 
 # ------------------------------------------------- the center, then the agent
 
+for command in update agent; do
+  if refusal="$(MONITORING_PUSH_HOST=Grafana.smoke.test SERVER=agent.smoke.test "$SCRIPTS/monitoring/$command.sh" 2>&1)" \
+    || ! grep -q "ont la même adresse" <<< "$refusal"; then
+    die "monitoring@smoke : ✘ $command accepte la même adresse pour Grafana et les envois"
+  fi
+done
+info "✔ même adresse pour Grafana et les envois : refusée"
+
 prepare_monitoring_directories
 printf 'admin-smoke' > "$MONITORING_SECRETS_DIR/grafana-admin-password"
 printf 'mail-smoke' > "$MONITORING_SECRETS_DIR/smtp-password"

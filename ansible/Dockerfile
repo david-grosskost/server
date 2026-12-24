@@ -1,6 +1,6 @@
 # The tool that installs the servers (make ansible@*): Ansible, its linter,
 # ssh. No key and no secret in it: they are given when it runs.
-FROM python:3.14.11-slim
+FROM python:3.15.2-slim
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends openssh-client nano git \

@@ -1,0 +1,23 @@
+# Tries the clean-up of the Docker images on made-up images, instances and
+# standby copies, without Docker (make docker@smoke).
+name: Docker images
+
+on:
+  pull_request:
+    paths:
+      - .make/docker.mk
+      - .make/scripts/lib.sh
+      - .make/scripts/docker/**
+      - .github/workflows/docker.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Try the clean-up of the images
+        run: make docker@smoke

@@ -358,6 +358,8 @@ if [ "$PART" = logs ]; then
   has busy "srv-backup est en cours"
   sudo test ! -e /etc/docker/daemon.json || fail "réglages écrits malgré le refus"
   sudo systemctl stop srv-backup.service
+  # Stopped here, by the trial: not a failure of what follows.
+  ! systemctl is-failed srv-backup.service || sudo systemctl reset-failed srv-backup.service
   sudo rm /run/systemd/system/srv-backup.service.d/essai.conf
   sudo systemctl daemon-reload
   ok "Refusé, rien d'écrit"
@@ -370,7 +372,8 @@ if [ "$PART" = logs ]; then
   site_answers
   sudo -u ubuntu make --no-print-directory -C /srv/server firewall@test || fail "pare-feu SMTP"
   unit_runs srv-monitoring-witness
-  [ -z "$(systemctl list-units --failed --no-legend --plain 'srv-*')" ] || fail "un service est en échec"
+  failed="$(systemctl list-units --failed --no-legend --plain 'srv-*' | awk '{ print $1 }')"
+  [ -z "$failed" ] || { sudo journalctl --no-pager -n 40 -u 'srv-*'; fail "en échec : $failed"; }
   ok "Posée, l'instance est restée la même"
 
   title "Second passage, avec l'option : rien ne change"

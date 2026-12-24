@@ -254,7 +254,9 @@ head -n 1 ansible/secrets/vps-essai.yml | grep -q 'ANSIBLE_VAULT;' || fail "secr
 
 title "Installation complète"
 tool apply ansible@apply ARGS="$QUICK"
-! grep '✘' "$W/apply.log" | grep -v 'Copie de secours vers' || fail "vérification finale"
+# The witness of the monitoring wants a real certificate: it may fail here.
+wrong () { grep '✘' "$W/$1.log" | grep -vE "srv-monitoring-witness|${2:-^$}"; }
+! wrong apply 'Copie de secours vers' || fail "vérification finale"
 has apply "make standby@authorize FROM=vps-essai"
 sudo -u ubuntu docker ps >/dev/null || fail "ubuntu n'a pas accès à Docker"
 [ "$(sudo docker info -f '{{.LoggingDriver}}')" = json-file ] || fail "journaux de Docker"
@@ -267,21 +269,22 @@ sudo -l -U deploy | grep -q instance/forget.sh || fail "règle sudo de deploy"
 readable="$(sudo find /srv/server/secrets /srv/reverse-proxy/secrets -type f -perm /077 ! -name '*.pub' ! -name known-hosts)"
 [ -z "$readable" ] || fail "secrets lisibles par d'autres : $readable"
 grep -q "SECRETe" /opt/essai/pings || fail "pas de signal de la première sauvegarde"
-# No site yet: the proxy itself answers 404.
+# A site through the proxy and its WAF: Grafana. Its certificate is not a real one.
+site () { curl -sk -m 5 "$@" --resolve monitoring.essai.test:443:127.0.0.1 https://monitoring.essai.test/api/health; }
 code=""
 for _ in $(seq 20); do
-  code="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' https://127.0.0.1/ || true)"
-  [ "$code" != 404 ] || break
+  code="$(site -o /dev/null -w '%{http_code}' || true)"
+  [ "$code" != 200 ] || break
   sleep 1
 done
-[ "$code" = 404 ] || { sudo docker logs --tail 40 reverse-proxy-traefik; fail "le reverse-proxy ne répond pas (HTTP $code)"; }
+[ "$code" = 200 ] || { site -v || true; sudo ss -ltnp; sudo docker ps -a; fail "Grafana ne répond pas à travers le reverse-proxy (HTTP $code)"; }
 ok "Installé"
 
 title "L'autre serveur accepte les copies : elles se mettent en place"
 sudo -u ubuntu sh -c 'cd /srv/server/secrets/standby/10.99.0.2 && cat ssh-key.pub password' \
   | (cd /srv/server && sudo -u ubuntu env STANDBY_NAME=secours make standby@authorize FROM=vps-essai) >/dev/null
 tool standby ansible@apply ARGS="--tags standby,verify"
-! grep '✘' "$W/standby.log" || fail "vérification finale"
+! wrong standby || fail "vérification finale"
 ok "Copies programmées"
 
 title "Second passage, avec des changements faits à la main : rien ne change"

@@ -2,8 +2,8 @@
 
 Les conteneurs du serveur **ne peuvent pas envoyer d'e-mails vers l'extérieur** : les
 ports SMTP (25, 465, 587, 2525) leur sont refusés. Seuls les conteneurs du réseau Docker
-`smtp-out` y ont droit, et seules les **instances de prod** le rejoignent (leur
-`compose.prod.yaml`).
+`smtp-out` y ont droit : les **instances de prod** (leur `compose.prod.yaml`), la file
+d'attente du Suite Manager et Grafana.
 
 Résultat :
 

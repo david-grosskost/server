@@ -39,10 +39,12 @@ class CallbackModule(CallbackBase):
     def v2_runner_on_ok(self, result):
         host = result.host.get_name()
         data = result.result
-        facts = data.get("ansible_facts") or {}
-        for name in ("bilan_remarques", "bilan_a_faire", "bilan_verification"):
-            if name in facts:
-                self.facts.setdefault(host, {})[name] = facts[name]
+        # A task with a loop sets them once per item: the last one is complete.
+        for part in [data, *(data.get("results") or [])]:
+            facts = (part.get("ansible_facts") if isinstance(part, dict) else None) or {}
+            for name in ("bilan_remarques", "bilan_a_faire", "bilan_verification"):
+                if name in facts:
+                    self.facts.setdefault(host, {})[name] = facts[name]
         if not data.get("changed"):
             return
         line = result.task.get_name().strip()

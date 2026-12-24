@@ -11,7 +11,8 @@ eux-mêmes :
   peuvent envoyer des e-mails vers l'extérieur ;
 - le **nettoyage** des images Docker, chaque dimanche ;
 - la **copie de secours** des prods vers un autre serveur, et la bascule ;
-- la **surveillance** des serveurs et des sites (Grafana), avec ses alertes.
+- la **surveillance** des serveurs et des sites (Grafana), avec ses alertes ;
+- l'**installation** d'un serveur neuf en une commande, et la vérification d'un serveur existant.
 
 | Dossier du serveur | Contenu |
 |---|---|
@@ -30,6 +31,12 @@ eux-mêmes :
 restic tourne dans Docker, dans une version fixée : rien d'autre à installer.
 
 ## Installation
+
+**Un serveur neuf, en entier** (système, SSH, Docker, reverse-proxy, puis ce dépôt), depuis un PC :
+`make ansible@apply SERVER=…`. **Vérifier un serveur** sans rien y changer :
+`make ansible@check SERVER=…`. Voir [Ansible](docs/ansible.md).
+
+Ce dépôt seul, sur un serveur déjà préparé :
 
 ```bash
 sudo mkdir -p /srv/server && sudo chown "$USER": /srv/server
@@ -75,7 +82,8 @@ Chaque serveur a ses réglages dans `/srv/server/.env`, créé depuis `.env.exam
 | [Pare-feu SMTP](docs/pare-feu.md) | e-mails sortants réservés à la prod, commandes, vérifications |
 | [Images Docker](docs/docker.md) | nettoyage hebdomadaire : ce qui est gardé, commandes |
 | [Surveillance](docs/surveillance.md) | Grafana, mesures, journaux et alertes des serveurs et des sites : installation, commandes, dépannage |
-| [Reconstruire le serveur](docs/reconstruire-le-serveur.md) | remonter un VPS neuf : système, SSH, Docker, pare-feu, GitHub, DNS, puis `/srv` |
+| [Ansible](docs/ansible.md) | installer un serveur neuf avec une commande, vérifier un serveur existant, secrets, dépannage |
+| [Reconstruire le serveur](docs/reconstruire-le-serveur.md) | la même chose à la main, et ce qu'Ansible ne fait pas : GitHub, DNS, instances |
 
 ## Développement
 

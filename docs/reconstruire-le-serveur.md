@@ -1,5 +1,10 @@
 # Reconstruire le serveur
 
+> **Le plus simple** : `make ansible@apply SERVER=…`, depuis ton PC, fait les étapes 2 à 6, l'essentiel
+> de la 8 et la 10 ([Installer ou vérifier un serveur avec Ansible](ansible.md), avec le détail
+> [étape par étape](ansible.md#ce-qui-est-automatisé)). Cette page garde la procédure à la main : pour
+> comprendre, ou si Ansible ne peut pas servir.
+
 Ce qu'il faut faire pour remonter un VPS neuf jusqu'à des instances SuiteCRM restaurées,
 par exemple après la perte du serveur. Tout ce qui est dans `/srv` vient des dépôts et des
 sauvegardes ; cette page couvre **le reste** : système, utilisateurs, SSH, Docker, pare-feu,
@@ -155,7 +160,7 @@ restent à faire.
 
 ```bash
 git clone https://github.com/david-grosskost/reverse-proxy.git /srv/reverse-proxy
-cd /srv/reverse-proxy && make app@install APP_ENV=prod   # demande les identifiants OVH
+cd /srv/reverse-proxy && make app@install APP_ENV=prod ACME_DOMAIN=david-grosskost.fr ACME_DNS_PROVIDER=ovh   # demande les identifiants OVH
 
 git clone https://github.com/david-grosskost/server.git /srv/server
 cd /srv/server && make app@install

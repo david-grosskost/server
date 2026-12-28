@@ -5,7 +5,7 @@
 # (.make/scripts/monitoring/lib.sh). See docs/surveillance.md.
 name: ${MONITORING_PROJECT}
 
-# Memory: 290 MB at most in all on a server that is not the center.
+# Memory: 350 MB at most in all on a server that is not the center.
 # Every container runs as the user of /srv/server (its data and secrets are
 # that user's), with no right of its own.
 x-container: &container
@@ -22,7 +22,7 @@ services:
     container_name: ${MONITORING_PROJECT}-socket-proxy
     image: tecnativa/docker-socket-proxy:v0.5.0
     restart: unless-stopped
-    mem_limit: 40m
+    mem_limit: 100m
     security_opt:
       - no-new-privileges:true
     environment:

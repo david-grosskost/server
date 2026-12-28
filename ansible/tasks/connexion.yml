@@ -1,8 +1,10 @@
 # Which user opens the server: "ubuntu" (OVH, or a server already installed),
 # else "root" (new at Hostinger). Then what the rest needs to know about it.
+# root is tried only when ubuntu fails: an installed server always refuses it,
+# and repeated refusals could get the address of the PC blocked.
 # Reads only: runs in check mode too.
-- name: Essayer la connexion en ubuntu, puis en root
-  ansible.builtin.command:
+- name: Essayer la connexion en ubuntu
+  ansible.builtin.command: &connection_try
     argv:
       - ssh
       - -i
@@ -17,30 +19,41 @@
       - StrictHostKeyChecking=yes
       - -p
       - "{{ ansible_port | default(22) }}"
-      - "{{ item }}@{{ ansible_host }}"
+      - "{{ connection_user }}@{{ ansible_host }}"
       - "true"
-  loop:
-    - "{{ admin_user }}"
-    - root
-  register: connection_tries
+  vars:
+    connection_user: "{{ admin_user }}"
+  register: connection_admin
   delegate_to: localhost
   become: false
   check_mode: false
   changed_when: false
   failed_when: false
 
+- name: Essayer la connexion en root, si ubuntu ne répond pas
+  ansible.builtin.command: *connection_try
+  vars:
+    connection_user: root
+  register: connection_root
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: connection_admin.rc != 0
+
 - name: Le serveur doit accepter la clé SSH
   ansible.builtin.assert:
-    that: connection_tries.results | selectattr('rc', 'equalto', 0) | list | length > 0
+    that: connection_admin.rc == 0 or connection_root.rc == 0
     fail_msg: >-
       {{ ansible_host }} n'accepte ni {{ admin_user }} ni root avec cette clé SSH.
-      Réponse : {{ connection_tries.results[0].stderr | default('') | trim }}.
+      Réponse : {{ connection_admin.stderr | default('') | trim }}.
       Une autre clé : SSH_KEY=<chemin>.
 
 - name: Retenir l'utilisateur de connexion
   ansible.builtin.set_fact:
-    ansible_user: "{{ admin_user if connection_tries.results[0].rc == 0 else 'root' }}"
-    connected_as_root: "{{ connection_tries.results[0].rc != 0 }}"
+    ansible_user: "{{ admin_user if connection_admin.rc == 0 else 'root' }}"
+    connected_as_root: "{{ connection_admin.rc != 0 }}"
     bilan_remarques: []
     bilan_a_faire: []
 

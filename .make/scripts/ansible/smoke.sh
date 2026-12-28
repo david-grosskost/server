@@ -65,6 +65,13 @@ state () {
 }
 same_state () { diff "$W/$1" "$W/$2" || fail "$3"; }
 opens () { ssh -i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$SSH_KNOWN_HOSTS" "$1@127.0.0.1" true 2>/dev/null; }
+# The connections as root, accepted or refused, that the SSH server has seen
+# since the last call.
+root_tries () {
+  sudo journalctl --sync
+  sudo journalctl --no-pager -q -u ssh --cursor-file="$W/ssh-cursor" | tee "$W/ssh-journal" >/dev/null
+  grep -iE 'for root|user root|root login' "$W/ssh-journal" || true
+}
 
 title "Décor : une clé SSH, un serveur SSH ouvert à root"
 ssh-keygen -q -t ed25519 -N "" -C essai-poste -f "$SSH_KEY"
@@ -423,7 +430,9 @@ sudo sed -i '/^BACKUP_ENVIRONMENTS=/d; s/^STANDBY_HOST=.*/STANDBY_HOST=/' /srv/s
 export ANSIBLE_ENGINE="$W/docker"
 printf '#!/bin/sh\nexec sudo docker "$@"\n' > "$ANSIBLE_ENGINE" && chmod +x "$ANSIBLE_ENGINE"
 state > "$W/before"
+root_tries >/dev/null
 tool check ansible@check
+tries="$(root_tries)"
 state > "$W/after"
 same_state before after "la vérification a changé quelque chose"
 has check "Règle sudo du compte deploy"
@@ -431,7 +440,12 @@ has check "✘ Nettoyage Docker"
 has check "STANDBY_HOST= (prévu : 10.99.0.2)"
 ! grep -qE "BACKUP_ENVIRONMENTS=|STANDBY_EVERY=" "$W/check.log" || fail "réglage absent signalé, alors qu'il vaut sa valeur par défaut"
 systemctl is-active -q srv-docker-prune.timer && fail "la vérification a remis un minuteur"
-ok "Les écarts sont vus, rien n'est corrigé"
+[ -z "$tries" ] || fail "la vérification a essayé root : $tries"
+grep -q 'for ubuntu' "$W/ssh-journal" || fail "la connexion en ubuntu n'est pas dans le journal de SSH"
+# The same search does see a refused try.
+! opens root || fail "root s'ouvre sur un serveur installé"
+[ -n "$(root_tries)" ] || fail "un essai en root ne se voit pas dans le journal de SSH"
+ok "Les écarts sont vus, rien n'est corrigé, root n'est pas essayé"
 
 title "Réparation de la surveillance : les réglages faits à la main restent"
 sudo docker rm -f monitoring-loki >/dev/null

@@ -43,7 +43,7 @@ flowchart LR
 
 ## La mémoire
 
-Limites de chaque conteneur (`mem_limit`) : **1,9 Go au plus en tout sur le centre, 290 Mo sur
+Limites de chaque conteneur (`mem_limit`) : **1,9 Go au plus en tout sur le centre, 350 Mo sur
 un agent**.
 
 | Conteneur | Limite | `GOMEMLIMIT` |
@@ -53,7 +53,7 @@ un agent**.
 | Alloy, sur le centre | 350 Mo | 280 Mo |
 | Alloy, sur un agent | 250 Mo | 200 Mo |
 | Loki | 280 Mo | 240 Mo |
-| Porte vers Docker (`socket-proxy`) | 40 Mo | |
+| Porte vers Docker (`socket-proxy`) | 100 Mo | |
 
 - `GOMEMLIMIT` : au-delà, le programme fait le ménage dans sa mémoire plus souvent. Il reste
   sous la limite, car il ne compte ni les fichiers chargés, ni les modules de Grafana.
